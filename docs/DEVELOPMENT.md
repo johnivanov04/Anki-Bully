@@ -55,7 +55,9 @@ directly.
    ```
 
 3. Start Anki. **Tools → Add-ons** should list **Anki Bully**.
-4. Check the log. It should contain `Anki Bully loaded (enabled=True).`
+4. Check the log. It should contain
+   `Review session tracking active (inactivity threshold 60 s).` and
+   `Anki Bully loaded (enabled=True).`
 
    ```bash
    cat "$HOME/Library/Application Support/Anki2/logs/addons/anki_bully/anki_bully.log"
@@ -81,6 +83,45 @@ Notes:
   `<folder>/addons21/` instead. This was verified with the PyPI `aqt` build
   (`anki -b /tmp/anki-dev` from a venv with `--group anki` installed). How to
   pass arguments through the macOS app bundle varies between releases.
+
+## Manual verification (Phase 1)
+
+Watch the add-on log in a terminal while you use Anki:
+
+```bash
+tail -F "$HOME/Library/Application Support/Anki2/logs/addons/anki_bully/anki_bully.log"
+```
+
+Restart Anki first if it was already running, so the current code loads. To
+avoid waiting a full minute, temporarily lower the threshold in
+**Tools → Add-ons → Anki Bully → Config** to
+`"inactivity_threshold_seconds": 10` and save. Changes apply immediately, and
+the log shows `Configuration updated`. The add-on only reads your collection
+through Anki's normal review screen and never writes to it, but you can use a
+throwaway deck if you prefer.
+
+| # | Do this | Expect in the log |
+|---|---|---|
+| 1 | Open a deck and click **Study Now** | `Review session N started (inactivity threshold 10 s).` |
+| 2 | Review a few cards normally, answering within 10 s | No inactivity lines |
+| 3 | Leave a question on screen for more than 10 s | Exactly **one** `Inactivity detected ... phase=question` line, however long you wait |
+| 4 | Reveal the answer, then wait more than 10 s again | A second inactivity line, `phase=answer` |
+| 5 | Press **Esc** or click **Decks** | `Review session N ended (left_review): K review(s) in ...`. K matches the cards you graded |
+| 6 | Study a *different* deck | A new session with the next number (`N+1`) |
+| 7 | While reviewing, **File → Switch Profile** (or quit Anki) | `ended (profile_closed)` |
+| 8 | Set `"enabled": false` and save | `Review session tracking disabled by configuration.`. Reviewing now logs nothing |
+| 9 | Set `"enabled": true` and save while on the review screen | A new session starts immediately |
+
+Also check that no log line contains card text, deck names or IDs. Restore
+the threshold to `60`, or click **Restore Defaults**, when you're done.
+
+Optional per-card timing lines are logged at DEBUG level. To see them, either
+start Anki with `ANKIDEV=1`, or run this in Anki's debug console
+(Cmd+Shift+; on macOS):
+
+```python
+mw.addonManager.toggle_debug_logging("anki_bully", True)
+```
 
 ## Packaging (manual, for now)
 

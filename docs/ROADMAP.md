@@ -4,19 +4,27 @@ Phases are delivered in order. Each one ships tested, documented and within
 the [privacy guarantees](PRIVACY.md). Scope beyond Phase 0 is a proposal and
 may change.
 
-## Phase 0: Project foundation ✅ (current)
+## Phase 0: Project foundation ✅
 
 - Repository layout, add-on entry point, default config, manifest
 - Core/integration boundary, enforced by tests
 - pytest, Ruff, strict mypy, GitHub Actions CI (Python 3.12 + 3.13, real-`aqt` type check)
 - Documentation: architecture, privacy, development, this roadmap
 
-## Phase 1: Review session tracking and basic inactivity
+## Phase 1: Review session tracking and basic inactivity ✅ (current)
 
-- Track review session state from reviewer hooks (`reviewer_did_show_question`,
-  `reviewer_did_answer_card`, `state_did_change`)
-- Fixed, configurable inactivity threshold
-- A single, simple in-app nudge (tooltip or dialog)
+- Pure-Python session tracker in `core/session.py`: session start/end,
+  question, answer reveal, grade, review count, session duration, per-card
+  timing
+- Integration with official reviewer and lifecycle hooks (`state_did_change`,
+  `reviewer_did_show_question`, `reviewer_did_show_answer`,
+  `reviewer_did_answer_card`, `reviewer_will_end`, `profile_will_close`)
+- Inactivity detection with a configurable threshold (default 60 s), reported
+  once per idle period and checked by a 1 s non-blocking Qt timer
+- Content-free diagnostic logging. Session data is kept in memory only.
+- Live config reload. Safe under repeated initialization.
+- No user-facing interventions yet. Inactivity is only logged, and nudges move
+  to Phase 4.
 
 ## Phase 2: Adaptive inactivity detection
 
@@ -32,6 +40,7 @@ may change.
 
 ## Phase 4: Humorous interventions
 
+- First user-facing nudge when inactivity is detected (in-app, no OS notifications required)
 - Customizable message packs and escalation levels
 - Optional voice lines via the OS's local text-to-speech, no cloud TTS
 

@@ -9,9 +9,11 @@ that nudges users back to focus during reviews. Future companion mobile apps
 will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
-Current phase: **Phase 0, foundation only.** Do not implement later-phase
-features (inactivity detection, focus tracking, notifications, analytics,
-mobile) unless explicitly asked. See `docs/ROADMAP.md`.
+Current phase: **Phase 1, review session tracking (done).** Review sessions
+and inactivity are tracked in memory and only logged. Do not implement
+later-phase features unless explicitly asked: interventions or notifications,
+adaptive thresholds, window-focus tracking, persistent analytics, dashboards,
+mobile. See `docs/ROADMAP.md`.
 
 ## Commands
 
@@ -45,6 +47,16 @@ Run all four before reporting work as done.
   rely on.
 - Code must run on Python 3.12 (dev) and 3.13 (bundled with Anki 25.07+).
 - Keep `config.json`, `AddonConfig` defaults and `config.md` in sync (tested).
+- Timing logic takes an injected `Clock`. Tests use `tests.fakes.FakeClock`
+  and `FakeTimerFactory` and never `sleep()`.
+- Hook callbacks live on `ReviewSessionController`. Register and remove them
+  only in `integration/addon.py` (`_register_hooks`/`_unregister_hooks`), and
+  update the hook table in `docs/ARCHITECTURE.md` plus
+  `tests/fakes.FakeGuiHooks` when adding one. Verify new hook signatures
+  against the minimum supported Anki (25.07) source.
+- Hook callbacks must stay O(1) and never block the UI thread. Observe only:
+  never use filters that alter scheduling (e.g. `reviewer_will_answer_card`).
+- `setup()` must stay safe to call repeatedly (it tears down first).
 - Keep the version in sync across `pyproject.toml`, `anki_bully/__init__.py`
   and `manifest.json` (tested).
 
@@ -53,7 +65,9 @@ Run all four before reporting work as done.
 - Never use webcam, microphone, screen capture, keylogging, or OS-wide
   app/URL tracking.
 - Never store or log card/note content, deck names, or other personal data.
-  Logs and analytics hold only timings, counts and event types.
+  Logs and analytics hold only timings, counts and event types. Card IDs may
+  be held in memory to de-duplicate events but must never be logged
+  (`test_logs_contain_no_card_ids`).
 - No network calls except to explicitly paired local companion devices (a
   future phase). No mandatory cloud services, and no telemetry.
 - Persistent data goes in `anki_bully/user_files/` only. Never write to the

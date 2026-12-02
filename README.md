@@ -4,9 +4,10 @@ An open-source, privacy-first [Anki](https://apps.ankiweb.net/) add-on that keep
 you focused during flashcard reviews through humorous accountability: it
 notices when you drift off mid-session and (lovingly) calls you out.
 
-> **Status: Phase 0 (project foundation).** The add-on loads, reads its
-> configuration and logs that it is running. It does not detect inactivity or
-> show interventions yet. See the [roadmap](docs/ROADMAP.md).
+> **Status: Phase 1 (review session tracking).** The add-on tracks review
+> sessions in memory and detects inactivity (default: 60 s without review
+> activity). For now it only *logs* what it notices. Interventions come in a
+> later phase. See the [roadmap](docs/ROADMAP.md).
 
 ## Privacy in one paragraph
 
@@ -19,7 +20,7 @@ reads card content, and needs no account or cloud service. Full details:
 
 | | |
 |---|---|
-| Anki | 25.07 or newer (`min_point_version` 250700). Verified against **26.9.4**. |
+| Anki | 25.07 or newer (`min_point_version` 250700). Hooks verified against the 25.07 source; tested end-to-end on the installed **26.9.4** macOS build. |
 | Qt | PyQt6 via `aqt.qt` |
 | Python | Anki bundles 3.13; local development uses 3.12 |
 
@@ -44,12 +45,16 @@ Anki's add-ons folder. Step-by-step instructions are in
 anki_bully/            The add-on itself (this folder is what Anki loads)
   __init__.py          Entry point; does nothing unless running inside Anki
   core/                Pure Python logic; must never import aqt/anki/Qt
+    config.py          Typed, validated configuration
+    session.py         Review session tracker + inactivity detection
   integration/         Thin Anki/Qt glue; the only place that talks to Anki
+    addon.py           Setup/teardown, hook registration, live config reload
+    session_controller.py  Hook callbacks + inactivity timer
   config.json          Default configuration (shown in Anki's config editor)
   config.md            Help text for the config editor
   manifest.json        Metadata for installs outside AnkiWeb
   user_files/          Preserved by Anki across updates (unused for now)
-tests/                 pytest suite; runs without Anki installed
+tests/                 pytest suite (fake clock/timers/aqt); runs without Anki
 docs/                  Architecture, privacy, roadmap, development guide
 mobile/                Placeholder for future companion apps
 .github/workflows/     CI: Ruff, mypy, pytest on Python 3.12 and 3.13

@@ -33,7 +33,24 @@ happened at time T", to your desktop over your local network after you pair
 them explicitly. They will not send app names, URLs, notification contents or
 any other phone data.
 
-## Current status (Phase 0)
+## Current status (Phase 1)
 
-The add-on reads its own configuration and writes one line to Anki's add-on
-log on startup (`Anki Bully loaded (enabled=True).`). It stores nothing else.
+The add-on observes Anki's review screen through official hooks and keeps the
+current session's statistics **in memory only**. Nothing is written to disk
+except Anki's own add-on log. That log, at
+`~/Library/Application Support/Anki2/logs/addons/anki_bully/` on macOS,
+records lines like:
+
+```
+Review session 3 started (inactivity threshold 60 s).
+Inactivity detected in review session 3: no review activity for 60.4 s (threshold 60 s, phase=question).
+Review session 3 ended (left_review): 42 review(s) in 12m 05s, avg 15.3 s/card, 1 inactivity event(s).
+```
+
+Log lines contain only session numbers, durations, counts and the review
+phase (question/answer). They contain no card text, deck names, card or note
+IDs, or grades. Card IDs are held in memory only, to recognise duplicate
+events, and are discarded when the session ends. Grades are not stored. With
+Anki's add-on debug logging enabled, one extra line per graded card records
+its timings. When `enabled` is `false`, no hooks or timers are registered at
+all.
