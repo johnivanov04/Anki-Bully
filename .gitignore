@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Anki writes a user's own settings here when the add-on folder is symlinked
+# into addons21. It is personal data and must never be committed.
+anki_bully/meta.json
+
+# Runtime data Anki preserves across updates; only the placeholder is tracked.
+anki_bully/user_files/*
+!anki_bully/user_files/README.txt
+
+# Packaged add-ons
+*.ankiaddon
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

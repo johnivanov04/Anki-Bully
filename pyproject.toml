@@ -1,0 +1,61 @@
+[project]
+name = "anki-bully"
+version = "0.1.0"
+description = "Privacy-first Anki add-on that keeps you focused during reviews with humorous accountability."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+# Local development targets 3.12; Anki 25.07+ bundles Python 3.13. Code must run on both.
+requires-python = ">=3.12"
+# The add-on ships no third-party runtime dependencies: Anki provides aqt/anki/PyQt6.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/johnivanov04/Anki-Bully"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "ruff>=0.17",
+    "mypy>=2.4",
+]
+# Optional: Anki's own packages, for editor completion and type-checking the
+# integration layer against the real API. Not needed to run the tests.
+anki = [
+    "aqt[qt6]>=25.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-ra", "--strict-config", "--strict-markers"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "SIM",      # simplify
+    "RUF",      # ruff-specific
+    "PT",       # pytest style
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["anki_bully", "tests"]
+
+[[tool.mypy.overrides]]
+# aqt/anki are only imported under TYPE_CHECKING and may not be installed.
+module = ["aqt", "aqt.*", "anki", "anki.*"]
+ignore_missing_imports = true
