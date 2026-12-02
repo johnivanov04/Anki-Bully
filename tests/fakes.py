@@ -8,6 +8,11 @@ and the 25.07 sources) fires the hooks this add-on uses:
 - Leaving review (to anything except ``review``/``resetRequired``):
   ``reviewer_will_end`` fires during cleanup, then ``state_did_change``.
 - Closing a profile (switching profile or quitting): ``profile_will_close``.
+- Switching to another application: ``QGuiApplication.applicationStateChanged``
+  fires and ``applicationState()`` stops being ``ApplicationActive``;
+  ``activeWindow()`` becomes ``None``. Opening one of Anki's own dialogs only
+  changes ``activeWindow()``.
+- Progress dialogs: Anki's repeating ``progress.timer`` silently skips ticks.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ import sys
 import types
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 import pytest
@@ -120,6 +126,50 @@ class FakeGuiHooks:
         return {name: getattr(self, name).count() for name in self.HOOK_NAMES}
 
 
+class FakeSignal:
+    """Mirrors a PyQt bound signal: connect/disconnect/emit."""
+
+    def __init__(self) -> None:
+        self.slots: list[Callable[..., None]] = []
+
+    def connect(self, slot: Callable[..., None]) -> None:
+        self.slots.append(slot)
+
+    def disconnect(self, slot: Callable[..., None]) -> None:
+        if slot not in self.slots:
+            raise TypeError("disconnect() failed between signal and slot")
+        self.slots.remove(slot)
+
+    def emit(self, *args: Any) -> None:
+        for slot in list(self.slots):
+            slot(*args)
+
+
+class FakeApplicationState(Enum):
+    ApplicationSuspended = 0
+    ApplicationHidden = 1
+    ApplicationInactive = 2
+    ApplicationActive = 4
+
+
+class FakeApp:
+    def __init__(self, main_window: object) -> None:
+        self.applicationStateChanged = FakeSignal()
+        self.state = FakeApplicationState.ApplicationActive
+        self.active_window: object | None = main_window
+
+    def applicationState(self) -> FakeApplicationState:  # noqa: N802 (Qt API name)
+        return self.state
+
+    def activeWindow(self) -> object | None:  # noqa: N802 (Qt API name)
+        return self.active_window
+
+
+class FakeAvPlayer:
+    def __init__(self) -> None:
+        self.current_player: object | None = None
+
+
 class FakeAddonManager:
     def __init__(self, config: dict[str, Any] | None) -> None:
         self.config = config
@@ -167,18 +217,67 @@ class FakeMainWindow:
         self.addonManager = FakeAddonManager(config)
         self.progress = FakeProgress(timers)
         self.state = "deckBrowser"
+        self.app = FakeApp(self)
 
 
 class FakeAnki:
     """A fake ``aqt`` installed into ``sys.modules`` plus a scripted main window."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, config: dict[str, Any] | None) -> None:
+        self.clock = FakeClock()
         self.hooks = FakeGuiHooks()
         self.timers = FakeTimerFactory()
         self.mw = FakeMainWindow(config, self.timers)
+        self.av_player = FakeAvPlayer()
         fake_aqt = types.ModuleType("aqt")
+        fake_qt = types.ModuleType("aqt.qt")
+        fake_sound = types.ModuleType("aqt.sound")
         fake_aqt.gui_hooks = self.hooks  # type: ignore[attr-defined]
+        fake_qt.Qt = types.SimpleNamespace(  # type: ignore[attr-defined]
+            ApplicationState=FakeApplicationState
+        )
+        fake_sound.av_player = self.av_player  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "aqt", fake_aqt)
+        monkeypatch.setitem(sys.modules, "aqt.qt", fake_qt)
+        monkeypatch.setitem(sys.modules, "aqt.sound", fake_sound)
+
+    # -- Time ---------------------------------------------------------------
+
+    def wait(self, seconds: int) -> None:
+        """Let time pass with the add-on's 1 s timer ticking, as in real Anki."""
+        for _ in range(seconds):
+            self.clock.advance(1)
+            self.timers.tick()
+
+    def busy(self, seconds: float) -> None:
+        """A progress dialog: time passes but Anki skips the add-on's ticks."""
+        self.clock.advance(seconds)
+
+    # -- Application focus, dialogs, audio --------------------------------------
+
+    def switch_away(self) -> None:
+        self.mw.app.state = FakeApplicationState.ApplicationInactive
+        self.mw.app.active_window = None
+        self.mw.app.applicationStateChanged.emit(self.mw.app.state)
+
+    def come_back(self) -> None:
+        self.mw.app.state = FakeApplicationState.ApplicationActive
+        self.mw.app.active_window = self.mw
+        self.mw.app.applicationStateChanged.emit(self.mw.app.state)
+
+    def open_dialog(self) -> None:
+        self.mw.app.active_window = object()  # e.g. the browser or card editor
+
+    def close_dialog(self) -> None:
+        self.mw.app.active_window = self.mw
+
+    def start_audio(self) -> None:
+        self.av_player.current_player = object()
+
+    def stop_audio(self) -> None:
+        self.av_player.current_player = None
+
+    # -- Reviewer -------------------------------------------------------------
 
     def move_to_state(self, new_state: str, *, first_card: FakeCard | None = None) -> None:
         old_state = self.mw.state

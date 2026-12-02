@@ -1,23 +1,28 @@
-"""Connects Anki's reviewer hooks to the core session tracker.
+"""Connects Anki's hooks and Qt application state to the core session tracker.
 
 The controller's ``on_*`` methods are registered as ``aqt.gui_hooks``
-callbacks by :mod:`anki_bully.integration.addon`. The controller itself
-imports nothing from Anki: it receives the current main-window state and a
-timer factory as callables, so tests can drive it with fakes.
+callbacks (and one Qt signal slot) by :mod:`anki_bully.integration.addon`.
+The controller itself imports nothing from Anki or Qt. It receives the
+main-window state, application/dialog/audio state and a timer factory as
+callables, so tests can drive it with fakes.
 
-Logging is content-free: session numbers, durations, counts and phases only.
+Logging is content-free: session/incident numbers, durations, counts,
+thresholds and phases only.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
+from ..core.adaptive import ObservationResult, ThresholdSource
+from ..core.common import TIMED_PHASES, ReviewPhase
+from ..core.distraction import DistractionEvent, DistractionKind
 from ..core.session import EndReason, ReviewSessionTracker, describe_summary
 
 INACTIVITY_CHECK_INTERVAL_MS = 1000
-"""How often to check for inactivity. Each check is a few float comparisons."""
+"""How often to poll the tracker. Each poll is a few comparisons."""
 
 REVIEW_STATE = "review"
 TRANSIENT_STATES = frozenset({"resetRequired"})
@@ -41,6 +46,17 @@ class TimerHandle(Protocol):
 TimerFactory = Callable[[int, Callable[[], None]], TimerHandle]
 """Starts a repeating timer: ``(interval_ms, callback) -> handle``."""
 
+DistractionListener = Callable[[DistractionEvent], None]
+"""Receives every distraction signal. Act only on ``event.new_incident`` to avoid double-acting."""
+
+
+def _yes() -> bool:
+    return True
+
+
+def _no() -> bool:
+    return False
+
 
 class ReviewSessionController:
     def __init__(
@@ -50,12 +66,21 @@ class ReviewSessionController:
         current_state: Callable[[], str],
         start_timer: TimerFactory,
         logger: logging.Logger,
+        is_app_active: Callable[[], bool] = _yes,
+        in_anki_dialog: Callable[[], bool] = _no,
+        audio_playing: Callable[[], bool] = _no,
+        distraction_listeners: Sequence[DistractionListener] = (),
     ) -> None:
         self._tracker = tracker
         self._current_state = current_state
         self._start_timer = start_timer
         self._logger = logger
+        self._is_app_active = is_app_active
+        self._in_anki_dialog = in_anki_dialog
+        self._audio_playing = audio_playing
+        self._listeners = tuple(distraction_listeners)
         self._timer: TimerHandle | None = None
+        self._threshold_sources = dict.fromkeys(TIMED_PHASES, ThresholdSource.FIXED)
 
     @property
     def tracker(self) -> ReviewSessionTracker:
@@ -95,17 +120,24 @@ class ReviewSessionController:
             self._logger.debug("Ignored question shown outside review mode.")
             return
         self._ensure_session()
-        self._tracker.question_shown(card.id)
+        if self._tracker.question_shown(card.id):
+            self._log_phase_threshold()
 
     def on_answer_shown(self, card: CardLike) -> None:
         if not self._tracker.answer_shown(card.id):
             self._logger.debug("Ignored duplicate or out-of-order answer reveal.")
+            return
+        self._log_observation(self._tracker.last_observation)
+        self._log_phase_threshold()
 
     def on_answer_card(self, reviewer: object, card: CardLike, ease: int) -> None:
+        before = self._tracker.last_observation
         review = self._tracker.card_graded(card.id)
         if review is None:
             self._logger.debug("Ignored duplicate or out-of-order grade.")
             return
+        if self._tracker.last_observation is not before:
+            self._log_observation(self._tracker.last_observation)
         revealed = (
             f"{review.answer_revealed_after:.1f} s"
             if review.answer_revealed_after is not None
@@ -123,21 +155,50 @@ class ReviewSessionController:
 
     def on_profile_will_close(self) -> None:
         self.shutdown(EndReason.PROFILE_CLOSED)
+        adaptive = self._tracker.adaptive
+        if adaptive is not None:
+            adaptive.history.clear()
+            self._threshold_sources = dict.fromkeys(TIMED_PHASES, ThresholdSource.FIXED)
+            self._logger.info("Adaptive timing history cleared (profile closed).")
+
+    # -- Qt signal slot -------------------------------------------------------
+
+    def on_app_state_changed(self, *_args: object) -> None:
+        """Slot for ``QGuiApplication.applicationStateChanged``.
+
+        Only whether Anki itself is the active application is used; nothing
+        about other applications is observed.
+        """
+        if not self._tracker.is_active:
+            return
+        if not self._is_app_active():
+            self._tracker.app_deactivated()
+            self._logger.debug("Anki is no longer the active application.")
+            return
+        away = self._tracker.app_activated()
+        if away is None:
+            return
+        if away >= self._tracker.focus_grace_seconds:
+            self._logger.info("Returned to Anki after %.1f s away.", away)
+        else:
+            self._logger.debug("Brief focus change (%.1f s) ignored.", away)
+
+    # -- Timer --------------------------------------------------------------
 
     def on_timer_tick(self) -> None:
         if not self._tracker.is_active:
             self._stop_timer()
             return
-        event = self._tracker.check_inactivity()
-        if event is not None:
-            self._logger.info(
-                "Inactivity detected in review session %d: no review activity for %.1f s "
-                "(threshold %g s, phase=%s).",
-                event.session_id,
-                event.idle_seconds,
-                event.threshold_seconds,
-                event.phase,
-            )
+        events = self._tracker.poll(
+            in_anki_dialog=self._in_anki_dialog(), audio_playing=self._audio_playing()
+        )
+        for event in events:
+            self._log_distraction(event)
+            for listener in self._listeners:
+                try:
+                    listener(event)
+                except Exception:
+                    self._logger.exception("Distraction listener failed.")
 
     # -- Internals ----------------------------------------------------------
 
@@ -145,10 +206,15 @@ class ReviewSessionController:
         session_id = self._tracker.start_session()
         if session_id is not None:
             self._logger.info(
-                "Review session %d started (inactivity threshold %g s).",
+                "Review session %d started (fixed inactivity threshold %g s, "
+                "adaptive=%s, focus-loss grace %g s).",
                 session_id,
                 self._tracker.inactivity_threshold_seconds,
+                self._tracker.adaptive is not None and self._tracker.adaptive.settings.enabled,
+                self._tracker.focus_grace_seconds,
             )
+            if not self._is_app_active():
+                self._tracker.app_deactivated()
         if self._timer is None:
             self._timer = self._start_timer(INACTIVITY_CHECK_INTERVAL_MS, self.on_timer_tick)
 
@@ -156,6 +222,16 @@ class ReviewSessionController:
         summary = self._tracker.end_session(reason)
         if summary is not None:
             self._logger.info(describe_summary(summary))
+            adaptive = self._tracker.adaptive
+            if adaptive is not None:
+                history = adaptive.history
+                self._logger.info(
+                    "Adaptive timing history: question %d/%d, answer %d/%d observations.",
+                    history.count(ReviewPhase.QUESTION),
+                    history.window_size,
+                    history.count(ReviewPhase.ANSWER),
+                    history.window_size,
+                )
         self._stop_timer()
 
     def _stop_timer(self) -> None:
@@ -163,3 +239,54 @@ class ReviewSessionController:
         if timer is not None:
             timer.stop()
             timer.deleteLater()
+
+    def _log_phase_threshold(self) -> None:
+        phase = self._tracker.phase
+        threshold = self._tracker.current_threshold
+        if phase not in TIMED_PHASES or threshold is None:
+            return
+        self._logger.debug(
+            "%s phase threshold %.1f s (%s, %d observations).",
+            phase.capitalize(),
+            threshold.seconds,
+            threshold.source,
+            threshold.observations,
+        )
+        if self._threshold_sources[phase] != threshold.source:
+            self._threshold_sources[phase] = threshold.source
+            self._logger.info(
+                "%s-phase inactivity threshold is now %s: %.1f s (from %d observations).",
+                phase.capitalize(),
+                threshold.source,
+                threshold.seconds,
+                threshold.observations,
+            )
+
+    def _log_observation(self, result: ObservationResult | None) -> None:
+        if result is None:
+            return
+        self._logger.debug(
+            "%s phase took %.1f s: %s.", result.phase.capitalize(), result.seconds, result.outcome
+        )
+
+    def _log_distraction(self, event: DistractionEvent) -> None:
+        if event.kind is DistractionKind.INACTIVITY:
+            detail = (
+                f"inactivity: no review activity for {event.elapsed_seconds:.1f} s "
+                f"({event.threshold_source} threshold {event.threshold_seconds:.1f} s"
+            )
+        elif event.kind is DistractionKind.FOCUS_LOSS:
+            detail = (
+                f"focus loss: Anki not active for {event.elapsed_seconds:.1f} s "
+                f"(grace {event.threshold_seconds:g} s"
+            )
+        else:  # future kinds, e.g. companion-app signals
+            detail = f"{event.kind}: {event.elapsed_seconds:.1f} s ("
+        self._logger.info(
+            "Distraction incident %d in review session %d%s: %s, phase=%s).",
+            event.incident_id,
+            event.session_id,
+            "" if event.new_incident else " (continued)",
+            detail,
+            event.phase,
+        )

@@ -1,4 +1,7 @@
 {
     "enabled": true,
-    "inactivity_threshold_seconds": 60
+    "inactivity_threshold_seconds": 60,
+    "adaptive_inactivity": true,
+    "focus_loss_detection": true,
+    "focus_loss_grace_seconds": 5
 }

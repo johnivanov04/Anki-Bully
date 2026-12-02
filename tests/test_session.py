@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from anki_bully.core.adaptive import ThresholdSource
+from anki_bully.core.distraction import DistractionKind
 from anki_bully.core.session import (
     CardReview,
     EndReason,
@@ -110,7 +112,6 @@ def test_normal_session_tracks_per_card_timing(
         end_reason=EndReason.LEFT_REVIEW,
         duration_seconds=20,
         card_reviews=(first, second),
-        inactivity_events=0,
     )
     assert summary.reviews_completed == 2
     assert summary.average_seconds_per_card == pytest.approx(8.5)
@@ -242,10 +243,14 @@ def test_inactivity_at_exact_threshold(active: ReviewSessionTracker, clock: Fake
     clock.advance(THRESHOLD)
     event = active.check_inactivity()
     assert event is not None
+    assert event.kind is DistractionKind.INACTIVITY
     assert event.session_id == 1
-    assert event.idle_seconds == THRESHOLD
+    assert event.elapsed_seconds == THRESHOLD
     assert event.threshold_seconds == THRESHOLD
+    assert event.threshold_source is ThresholdSource.FIXED
     assert event.phase is ReviewPhase.QUESTION
+    assert event.incident_id == 1
+    assert event.new_incident
 
 
 def test_inactivity_reported_once_per_idle_period(
@@ -323,7 +328,8 @@ def test_inactivity_events_counted_in_summary(
     active.check_inactivity()
     summary = active.end_session(EndReason.LEFT_REVIEW)
     assert summary is not None
-    assert summary.inactivity_events == 2
+    assert summary.inactivity_signals == 2
+    assert summary.distraction_incidents == 2  # the reveal in between closed the first
 
 
 def test_no_inactivity_after_session_ends(active: ReviewSessionTracker, clock: FakeClock) -> None:
@@ -354,7 +360,7 @@ def test_new_session_starts_with_fresh_inactivity_state(
     [(0, "0s"), (59.4, "59s"), (61, "1m 01s"), (3725, "1h 02m 05s")],
 )
 def test_describe_summary_formats_duration(duration: float, expected: str) -> None:
-    summary = SessionSummary(1, EndReason.LEFT_REVIEW, duration, (), 0)
+    summary = SessionSummary(1, EndReason.LEFT_REVIEW, duration, ())
     assert f"in {expected}," in describe_summary(summary)
 
 
@@ -364,11 +370,16 @@ def test_describe_summary_contents() -> None:
         end_reason=EndReason.PROFILE_CLOSED,
         duration_seconds=90,
         card_reviews=(CardReview(2, 4), CardReview(None, 6)),
-        inactivity_events=1,
+        distraction_incidents=1,
+        inactivity_signals=1,
+        focus_loss_signals=1,
+        observations_recorded=3,
+        observations_excluded=1,
     )
     assert describe_summary(summary) == (
         "Review session 3 ended (profile_closed): 2 review(s) in 1m 30s, "
-        "avg 5.0 s/card, 1 inactivity event(s)."
+        "avg 5.0 s/card, 1 distraction incident(s) (inactivity signals 1, "
+        "focus-loss signals 1), timing observations 3 recorded / 1 excluded."
     )
 
 

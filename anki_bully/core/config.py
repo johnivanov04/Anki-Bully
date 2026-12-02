@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 MIN_INACTIVITY_THRESHOLD_SECONDS = 5.0
 MAX_INACTIVITY_THRESHOLD_SECONDS = 3600.0
+MIN_FOCUS_GRACE_SECONDS = 1.0
+MAX_FOCUS_GRACE_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,10 @@ class AddonConfig:
 
     enabled: bool = True
     inactivity_threshold_seconds: float = 60.0
+    """Fixed threshold; also used while adaptive detection lacks enough history."""
+    adaptive_inactivity: bool = True
+    focus_loss_detection: bool = True
+    focus_loss_grace_seconds: float = 5.0
 
 
 @dataclass(frozen=True)
@@ -45,36 +51,62 @@ def parse_config(raw: Mapping[str, Any] | None) -> ConfigParseResult:
 
     warnings: list[str] = []
 
-    enabled = raw.get("enabled", defaults.enabled)
-    if not isinstance(enabled, bool):
-        warnings.append(f"'enabled' must be true or false, got {enabled!r}; using default.")
-        enabled = defaults.enabled
-
-    threshold = _parse_threshold(
-        raw.get("inactivity_threshold_seconds", defaults.inactivity_threshold_seconds),
-        defaults.inactivity_threshold_seconds,
-        warnings,
+    config = AddonConfig(
+        enabled=_parse_bool(raw, "enabled", defaults.enabled, warnings),
+        inactivity_threshold_seconds=_parse_seconds(
+            raw,
+            "inactivity_threshold_seconds",
+            defaults.inactivity_threshold_seconds,
+            MIN_INACTIVITY_THRESHOLD_SECONDS,
+            MAX_INACTIVITY_THRESHOLD_SECONDS,
+            warnings,
+        ),
+        adaptive_inactivity=_parse_bool(
+            raw, "adaptive_inactivity", defaults.adaptive_inactivity, warnings
+        ),
+        focus_loss_detection=_parse_bool(
+            raw, "focus_loss_detection", defaults.focus_loss_detection, warnings
+        ),
+        focus_loss_grace_seconds=_parse_seconds(
+            raw,
+            "focus_loss_grace_seconds",
+            defaults.focus_loss_grace_seconds,
+            MIN_FOCUS_GRACE_SECONDS,
+            MAX_FOCUS_GRACE_SECONDS,
+            warnings,
+        ),
     )
-
-    known = {"enabled", "inactivity_threshold_seconds"}
+    known = {f.name for f in fields(AddonConfig)}
     warnings.extend(f"Ignoring unknown config key {key!r}." for key in sorted(set(raw) - known))
-
-    return ConfigParseResult(
-        AddonConfig(enabled=enabled, inactivity_threshold_seconds=threshold), tuple(warnings)
-    )
+    return ConfigParseResult(config, tuple(warnings))
 
 
-def _parse_threshold(value: object, default: float, warnings: list[str]) -> float:
+def _parse_bool(raw: Mapping[str, Any], key: str, default: bool, warnings: list[str]) -> bool:
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        warnings.append(f"'{key}' must be true or false, got {value!r}; using default.")
+        return default
+    return value
+
+
+def _parse_seconds(
+    raw: Mapping[str, Any],
+    key: str,
+    default: float,
+    minimum: float,
+    maximum: float,
+    warnings: list[str],
+) -> float:
+    value = raw.get(key, default)
     # bool is a subclass of int; reject it explicitly.
     if (
         isinstance(value, bool)
         or not isinstance(value, int | float)
         or not math.isfinite(value)
-        or not MIN_INACTIVITY_THRESHOLD_SECONDS <= value <= MAX_INACTIVITY_THRESHOLD_SECONDS
+        or not minimum <= value <= maximum
     ):
         warnings.append(
-            "'inactivity_threshold_seconds' must be a number from "
-            f"{MIN_INACTIVITY_THRESHOLD_SECONDS:g} to {MAX_INACTIVITY_THRESHOLD_SECONDS:g}, "
+            f"'{key}' must be a number from {minimum:g} to {maximum:g}, "
             f"got {value!r}; using default."
         )
         return default

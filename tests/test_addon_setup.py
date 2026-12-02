@@ -10,6 +10,8 @@ from typing import Any
 import pytest
 
 import anki_bully
+from anki_bully.core.adaptive import ThresholdSource, TimingHistory
+from anki_bully.core.common import ReviewPhase
 from anki_bully.core.config import AddonConfig
 from anki_bully.integration import addon
 from tests.fakes import FakeAnki, FakeCard, FakeClock
@@ -33,6 +35,7 @@ NO_HOOKS = dict.fromkeys(ALL_HOOKS_ONCE, 0)
 def _reset_addon_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # Depends on monkeypatch so teardown runs while the fake aqt is still installed.
     monkeypatch.setattr(addon, "_next_session_id", 1)
+    monkeypatch.setattr(addon, "_history", TimingHistory())
     yield
     addon.teardown()
 
@@ -49,7 +52,7 @@ def make_anki(monkeypatch: pytest.MonkeyPatch, config: dict[str, Any] | None = N
 
 def run_setup(anki: FakeAnki, clock: FakeClock | None = None) -> AddonConfig:
     mw: Any = anki.mw
-    return addon.setup(mw, MODULE, clock=clock or FakeClock())
+    return addon.setup(mw, MODULE, clock=clock or anki.clock)
 
 
 def test_package_imports_without_anki() -> None:
@@ -183,31 +186,26 @@ def test_enabling_via_config_editor_mid_review_starts_session(
 def test_full_review_session_through_hooks(
     monkeypatch: pytest.MonkeyPatch, caplog_info: pytest.LogCaptureFixture
 ) -> None:
-    clock = FakeClock()
     anki = make_anki(monkeypatch, {"enabled": True, "inactivity_threshold_seconds": 10})
-    run_setup(anki, clock)
+    run_setup(anki)
 
     first, second = FakeCard(101), FakeCard(202)
     anki.move_to_state("review", first_card=first)
-    clock.advance(3)
+    anki.wait(3)
     anki.show_answer(first)
-    clock.advance(1)
+    anki.wait(1)
     anki.answer(first)
     anki.show_question(second)
-
-    for _ in range(15):  # 15 s idle on the question, one tick per second
-        clock.advance(1)
-        anki.timers.tick()
-
+    anki.wait(15)  # idle on the question
     anki.show_answer(second)
     anki.answer(second)
     anki.move_to_state("overview")  # queue finished
 
     text = caplog_info.text
     assert text.count("Review session 1 started") == 1
-    assert text.count("Inactivity detected in review session 1") == 1
+    assert text.count("Distraction incident 1 in review session 1: inactivity") == 1
     assert "Review session 1 ended (left_review): 2 review(s) in 19s" in text
-    assert "1 inactivity event(s)" in text
+    assert "1 distraction incident(s) (inactivity signals 1, focus-loss signals 0)" in text
     assert anki.timers.running == []
 
 
@@ -227,3 +225,177 @@ def test_profile_switch_and_reopen(
     assert anki.hooks.counts() == ALL_HOOKS_ONCE
     assert "Review session 2 started" in caplog_info.text
     assert len(anki.timers.running) == 1
+
+
+# -- Phase 2: focus signal wiring, history lifetime, end-to-end flows -----------------------
+
+
+def app_slots(anki: FakeAnki) -> int:
+    return len(anki.mw.app.applicationStateChanged.slots)
+
+
+def review_cards(anki: FakeAnki, count: int, think: int = 6, decide: int = 2) -> None:
+    for i in range(count):
+        card = FakeCard(10_000 + i)
+        anki.show_question(card)
+        anki.wait(think)
+        anki.show_answer(card)
+        anki.wait(decide)
+        anki.answer(card)
+
+
+def test_app_state_signal_connected_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    anki = make_anki(monkeypatch)
+    for _ in range(3):
+        run_setup(anki)
+    assert app_slots(anki) == 1
+    addon.teardown()
+    addon.teardown()
+    assert app_slots(anki) == 0
+
+
+def test_disabled_mode_connects_nothing_and_clears_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    addon.timing_history().add(ReviewPhase.QUESTION, 5.0)
+    anki = make_anki(monkeypatch, {"enabled": False})
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    anki.switch_away()
+    anki.wait(120)
+    assert app_slots(anki) == 0
+    assert anki.timers.timers == []
+    assert addon.timing_history().count(ReviewPhase.QUESTION) == 0
+
+
+def test_focus_loss_end_to_end(
+    monkeypatch: pytest.MonkeyPatch, caplog_info: pytest.LogCaptureFixture
+) -> None:
+    anki = make_anki(monkeypatch, {"enabled": True, "focus_loss_grace_seconds": 8})
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    anki.wait(2)
+    anki.switch_away()
+    anki.wait(7)
+    assert "focus loss" not in caplog_info.text
+    anki.wait(1)
+    assert "focus loss: Anki not active for 8.0 s (grace 8 s, phase=question)" in caplog_info.text
+    anki.wait(52)
+    anki.come_back()
+    anki.move_to_state("overview")
+    text = caplog_info.text
+    assert "Distraction incident 1 in review session 1 (continued): inactivity" in text
+    assert "1 distraction incident(s) (inactivity signals 1, focus-loss signals 1)" in text
+
+
+def test_focus_loss_detection_can_be_disabled(
+    monkeypatch: pytest.MonkeyPatch, caplog_info: pytest.LogCaptureFixture
+) -> None:
+    anki = make_anki(monkeypatch, {"enabled": True, "focus_loss_detection": False})
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    anki.switch_away()
+    anki.wait(30)
+    assert "focus loss:" not in caplog_info.text
+
+
+def test_anki_dialogs_are_not_distractions(
+    monkeypatch: pytest.MonkeyPatch, caplog_info: pytest.LogCaptureFixture
+) -> None:
+    anki = make_anki(monkeypatch)
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    anki.open_dialog()  # e.g. Edit, Browse, Card Info
+    anki.wait(600)
+    anki.close_dialog()
+    assert "Distraction incident" not in caplog_info.text
+
+
+def test_audio_and_progress_dialogs_are_not_distractions(
+    monkeypatch: pytest.MonkeyPatch, caplog_info: pytest.LogCaptureFixture
+) -> None:
+    anki = make_anki(monkeypatch)
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    anki.start_audio()
+    anki.wait(120)
+    anki.stop_audio()
+    anki.wait(30)
+    anki.busy(300)  # progress dialog: Anki skips the add-on's ticks
+    anki.wait(20)
+    assert "Distraction incident" not in caplog_info.text
+
+
+def test_history_persists_across_sessions_and_config_changes(
+    monkeypatch: pytest.MonkeyPatch, caplog_info: pytest.LogCaptureFixture
+) -> None:
+    anki = make_anki(monkeypatch)
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    review_cards(anki, 20)
+    anki.move_to_state("deckBrowser")
+    assert addon.timing_history().count(ReviewPhase.QUESTION) == 20
+
+    anki.mw.addonManager.save_config_in_editor(MODULE, {"enabled": True})  # reconfigure
+    assert addon.timing_history().count(ReviewPhase.QUESTION) == 20
+
+    anki.move_to_state("review", first_card=FakeCard(2))
+    controller = addon.active_controller()
+    assert controller is not None
+    current = controller.tracker.current_threshold
+    assert current is not None
+    assert current.source is ThresholdSource.ADAPTIVE
+    anki.wait(24)
+    assert "adaptive threshold" not in caplog_info.text
+    anki.wait(1)
+    assert "inactivity: no review activity for 25.0 s (adaptive threshold 25.0 s" in (
+        caplog_info.text
+    )
+
+
+def test_profile_switch_clears_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    anki = make_anki(monkeypatch)
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    review_cards(anki, 20)
+    anki.close_profile()
+    assert addon.timing_history().count(ReviewPhase.QUESTION) == 0
+    anki.move_to_state("deckBrowser")
+    anki.move_to_state("review", first_card=FakeCard(2))
+    controller = addon.active_controller()
+    assert controller is not None
+    current = controller.tracker.current_threshold
+    assert current is not None
+    assert current.source is ThresholdSource.FIXED
+
+
+def test_fixed_mode_via_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    anki = make_anki(monkeypatch)
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    review_cards(anki, 20)
+    anki.mw.addonManager.save_config_in_editor(
+        MODULE, {"enabled": True, "adaptive_inactivity": False}
+    )
+    anki.show_question(FakeCard(99))
+    controller = addon.active_controller()
+    assert controller is not None
+    current = controller.tracker.current_threshold
+    assert current is not None
+    assert current.source is ThresholdSource.FIXED
+    assert current.seconds == 60
+
+
+def test_config_change_mid_absence_restarts_cleanly(
+    monkeypatch: pytest.MonkeyPatch, caplog_info: pytest.LogCaptureFixture
+) -> None:
+    anki = make_anki(monkeypatch)
+    run_setup(anki)
+    anki.move_to_state("review", first_card=FakeCard(1))
+    anki.switch_away()
+    anki.mw.addonManager.save_config_in_editor(
+        MODULE, {"enabled": True, "focus_loss_grace_seconds": 3}
+    )
+    assert app_slots(anki) == 1
+    anki.wait(3)
+    assert "Distraction incident 1 in review session 2: focus loss" in caplog_info.text

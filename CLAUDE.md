@@ -9,11 +9,12 @@ that nudges users back to focus during reviews. Future companion mobile apps
 will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
-Current phase: **Phase 1, review session tracking (done).** Review sessions
-and inactivity are tracked in memory and only logged. Do not implement
-later-phase features unless explicitly asked: interventions or notifications,
-adaptive thresholds, window-focus tracking, persistent analytics, dashboards,
-mobile. See `docs/ROADMAP.md`.
+Current phase: **Phase 2, adaptive distraction detection (done).** The
+add-on detects inactivity (adaptive per-phase thresholds) and application
+focus loss, groups them into incidents, and only logs them. Do not implement
+later-phase features unless explicitly asked: interventions, notifications,
+audio, break mode, persistent history or analytics, dashboards, mobile. See
+`docs/ROADMAP.md`.
 
 ## Commands
 
@@ -56,7 +57,19 @@ Run all four before reporting work as done.
   against the minimum supported Anki (25.07) source.
 - Hook callbacks must stay O(1) and never block the UI thread. Observe only:
   never use filters that alter scheduling (e.g. `reviewer_will_answer_card`).
-- `setup()` must stay safe to call repeatedly (it tears down first).
+- `setup()` must stay safe to call repeatedly (it tears down first). That
+  includes the Qt `applicationStateChanged` connection.
+- Detection emits `DistractionEvent`s. Consumers must act only on
+  `new_incident` events so one distraction period is never acted on twice.
+  New detectors add a `DistractionKind` and call
+  `ReviewSessionTracker.record_distraction()`.
+- Adaptive parameters (`AdaptiveSettings`) are provisional. Change them only
+  with a documented reason, and keep `docs/ARCHITECTURE.md` in sync.
+- Prefer polling public state (`applicationState()`, `activeWindow()`,
+  `av_player.current_player`) over patching Anki internals.
+- Tests that advance time through the controller must tick the fake timer
+  (`FakeAnki.wait`, `Harness.idle`). A clock jump without ticks simulates a
+  busy Anki (poll gap).
 - Keep the version in sync across `pyproject.toml`, `anki_bully/__init__.py`
   and `manifest.json` (tested).
 
@@ -68,6 +81,10 @@ Run all four before reporting work as done.
   Logs and analytics hold only timings, counts and event types. Card IDs may
   be held in memory to de-duplicate events but must never be logged
   (`test_logs_contain_no_card_ids`).
+- Focus detection may only ask whether *Anki* is the active application.
+  Never read other applications' names, window titles or URLs.
+- The adaptive timing history is bare durations in memory only. It is
+  cleared on profile close and when disabled.
 - No network calls except to explicitly paired local companion devices (a
   future phase). No mandatory cloud services, and no telemetry.
 - Persistent data goes in `anki_bully/user_files/` only. Never write to the
