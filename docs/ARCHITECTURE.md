@@ -27,8 +27,9 @@
             ┌──────────────────────────────────────────────┐
             │ anki_bully/core/  (pure Python, typed)       │
             │   config, session tracker, adaptive stats,   │
-            │   focus-loss + incident model (fake-able     │
-            │   monotonic clock)                           │
+            │   focus-loss + incident model, intervention  │
+            │   decisions, messages, breaks (fake-able     │
+            │   monotonic clock, injected randomness)      │
             └──────────────────────────────────────────────┘
 ```
 
@@ -64,11 +65,24 @@ when the `aqt` package is installed for type hints.
   - whether audio is playing
   - a timer factory
 
-  It logs every distraction signal and passes it to optional
-  `distraction_listeners`, where future interventions plug in.
-- `addon.py` also owns the per-profile `TimingHistory`. It survives sessions
-  and config changes, is cleared on `profile_will_close` and when tracking is
-  disabled, and is never written to disk.
+  It logs every distraction signal, passes it to optional
+  `distraction_listeners`, and forwards it to the intervention dispatcher.
+  It also owns break mode (start, manual end, expiry checked on each tick).
+- `interventions.py`: `InterventionDispatcher`, also free of Anki and Qt
+  imports. It asks the core engine whether to intervene and executes the
+  delivery plan through injected channels. Every channel call is wrapped so a
+  failure is logged (by exception type only) and never reaches Anki.
+- `delivery.py`: the only Qt code for interventions. It contains the Anki
+  tooltip, `TrayNotifier` (`QSystemTrayIcon`) and `QtSpeaker`
+  (`QTextToSpeech`).
+- `menu.py`: **Tools → Anki Bully**, with three break lengths and "End
+  break now". The menu refreshes on `aboutToShow`, so it needs no timer.
+- `addon.py` also owns the per-profile `TimingHistory` and the `BreakTimer`.
+  Both survive sessions and config changes, are cleared on
+  `profile_will_close` and when the add-on is disabled, and are never written
+  to disk. It installs the menu and builds the intervention dispatcher from
+  config. Teardown removes the menu, stops speech, and hides and deletes the
+  tray icon.
 
 #### Hooks and signals used
 
@@ -81,6 +95,11 @@ when the `aqt` package is installed for type hints.
 | `reviewer_will_end` | `()` | Ends the session (fired from `Reviewer.cleanup()`) |
 | `profile_will_close` | `()` | Ends the session, stops the timer, clears the adaptive history (profile switch and app quit) |
 | Qt `QGuiApplication.applicationStateChanged` | `(state)` | Anki became the active app, or stopped being it: focus-loss detection |
+| Qt `QAction.triggered` (Tools → Anki Bully items) | `(checked)` | Start a 1/5/10-minute break, or end it |
+| Qt `QMenu.aboutToShow` (Tools → Anki Bully) | `()` | Refresh "End break now (m:ss left)" and its enabled state |
+
+Phase 3 adds no `gui_hooks`. Interventions run from the existing poll timer
+and the application-state slot.
 
 The following are polled once per tick. These are public APIs that Anki itself
 uses, and they were verified in the 25.07 source and in the installed 26.9.4:
@@ -147,6 +166,12 @@ session ends, the profile closes, or the add-on is reconfigured.
   when Anki becomes active again.
 - `distraction.py`: the unified `DistractionEvent` and incident grouping
   (below).
+- `interventions.py`: the `InterventionEngine` (every decision) and
+  `plan_delivery` (channel choice). See below.
+- `messages.py`: personalities, the built-in library, `CustomMessages`,
+  `ShuffleBag` and `MessagePicker`.
+- `breaks.py`: `BreakTimer`, a single deadline that takes `now` as an
+  argument so one instance can outlive reconfiguration.
 - `common.py`: the shared `Clock` and `ReviewPhase` types.
 
 ### Adaptive inactivity detection
@@ -189,6 +214,7 @@ on/off switch is user-configurable).
 | Clean | `recorded` |
 | Over its threshold, with no other evidence (stayed in Anki, no dialog) | `recorded_slow`, capped at **2× its threshold** |
 | Away from Anki for ≥ the grace period in total, or a focus-loss signal fired | `excluded_focus_loss` |
+| Overlapped an intentional break (any part of it) | `excluded_break` |
 | Interrupted: an Anki dialog was active, Anki was busy (poll gap), or the question reappeared after the reveal | `excluded_interrupted` |
 | Abandoned (card skipped or buried, session ended, graded from the question side) | not observed |
 | Invalid timing | `excluded_invalid` |
@@ -238,21 +264,197 @@ application identifier:
 - the elapsed idle time or time away
 - the threshold that was exceeded and its source: fixed, adaptive, or the grace period
 
-**Overlap rule.** An *incident* is one distraction period. It opens with
-the first signal from any detector and closes when the user resumes review
-activity while Anki is active. Returning to Anki without reviewing keeps it
-open. Review events that fire while Anki is in the background (e.g. Anki's
-auto-advance) don't close it either. Later signals in the same period carry
-the same `incident_id` with `new_incident=False`. So "left Anki for two
-minutes" produces a focus-loss signal and then an inactivity signal, which
-is one incident and two signals. Both are logged, but session summaries count
-it once. Consumers such as future interventions should act only on
-`new_incident` events.
+**Incidents, detector episodes and interventions** are kept apart:
+
+| Term | What it is | Starts | Ends |
+|---|---|---|---|
+| Focus-loss episode | One absence from Anki | Reported after the grace period | Anki is active again |
+| Inactivity episode | One idle period | Reported at the threshold | Review activity, or the end of a reported absence (see below). Paused, not ended, while an Anki dialog or card audio is active. |
+| Incident | One distraction period: the overlapping episodes | First reported episode | Review activity while Anki is active, **or returning to Anki from a reported absence** (Phase 3.1), a break, or the session ending |
+| Intervention | A message the add-on delivers | One per incident, plus optional reminders while it stays active | — |
+
+Session summaries and escalation count incidents. The log's "N this
+session" counts interventions.
+
+**Overlap rule.** Later signals in an open incident carry its
+`incident_id` with `new_incident=False`. "Left Anki for two minutes"
+produces a focus-loss signal and then an inactivity signal: two signals,
+one incident, at most one first intervention. Review events that fire while
+Anki is in the background (e.g. auto-advance) don't close an incident.
+
+**Returning to Anki (Phase 3.1).** Coming back from an absence that was
+reported (lasted at least the grace period) resolves it:
+- the focus-loss episode ends and the incident closes
+- a new idle period starts at the return, so coming back is never
+  immediately reported as inactivity
+
+Leaving again is therefore a new incident after the grace period, even if no
+card was graded, and staying idle after the return is judged as fresh
+inactivity once the threshold passes. A return *before* the grace period
+changes nothing. In Phase 3 an incident stayed open until review activity,
+so a user switching back and forth without grading was one long incident
+that could never get another intervention.
 
 **Extending it.** New detectors, such as a paired phone, add a
 `DistractionKind` and call `ReviewSessionTracker.record_distraction()`. The
-signal then joins the open incident automatically. Interventions subscribe
-through the controller's `distraction_listeners`.
+signal then joins the open incident automatically, and interventions work
+for it unchanged:
+- the engine has no per-kind logic
+- unknown kinds use each personality's generic messages until they get
+  their own
+- `custom_messages` needs a key for the new kind (a test enforces this)
+
+### Interventions (Phase 3, level-triggered since 3.1)
+
+```
+every 1 s poll tick
+  tracker.poll() ──▶ DistractionEvents (logged; listeners)
+  tracker.distraction_state() ──▶ DistractionState(session, open incident, active episodes)
+        │
+        ▼
+  InterventionEngine.evaluate(state) ─▶ intervene now? (first, after cooldown, reminder)
+        │  core: cooldown, reminders, escalation, message choice; InterventionMemory
+        ▼
+  plan_delivery(settings, anki_active, card_audio, system_available)
+        ▼
+  InterventionDispatcher executes: tooltip / OS notification / held notice / speech
+```
+
+**Engine rules** (`core/interventions.py`). The engine doesn't react to
+events. Every tick it is shown the current state and decides whether to
+intervene **now**. Nothing is queued, and message text is composed at
+delivery time for the distraction active at that moment.
+
+1. **One first intervention per incident.** Overlapping detectors share the
+   incident, so they share the intervention. When both are active, the
+   message is for focus loss, the more specific one.
+2. **Global cooldown** (default 30 s, 0–3600) after any intervention,
+   across kinds and sessions.
+3. **Cooldown recovery (3.1).** An incident that opens during the cooldown
+   *waits*, logged once. When the cooldown ends it is re-evaluated: if any of
+   its detector episodes is still active, it gets its intervention then
+   ("after cooldown"). If it resolved first (return, review activity, break,
+   session end), nothing is delivered and the log says so. Waiting doesn't
+   extend the cooldown. An inactivity episode paused by an Anki dialog or
+   card audio isn't "active", so the intervention waits until the pause ends.
+4. **Persistent reminders (3.1, optional, off by default).** While the
+   incident stays active after its intervention, a reminder is delivered
+   every `reminder_interval_seconds` (default 30, minimum 10), never inside
+   the cooldown. Reminders use "still ..." lines and stop the moment the
+   incident resolves, the session ends, a break starts, or interventions are
+   disabled. In-app notices replace each other, and the held notice is a
+   single slot. Speech is skipped while still speaking, so reminders can't
+   stack or overlap.
+5. **Escalation** (optional, off by default) counts **incidents** in the
+   review session, including ones that resolved while waiting, and never
+   reminders. The level is `min(count, 3)`. Levels 2 and 3 append a
+   count line. It never changes the personality.
+6. **Disabled** (`interventions_enabled: false`): no dispatcher is built,
+   and detection only logs.
+
+**`InterventionMemory` (3.1)** holds what must survive the engine being
+rebuilt when the config is saved:
+- the last intervention time (the cooldown)
+- the session's incident and intervention counts (escalation)
+- the current incident's intervention state
+
+`addon.py` owns it, next to the timing history and the break timer.
+
+Saving the config mid-review still ends the session (`reconfigured`) and
+starts a new one. That session end is flagged `carry_over`, so the new
+session continues the counts. The cooldown timestamp is always kept, and is
+measured against the *new* cooldown duration. New personality, volume,
+channels and cooldown apply immediately.
+
+The save itself never produces an intervention:
+- the user is in the config dialog, which pauses detection
+- the new tracker starts with no open incident
+- a carried-over session is only adopted by the session started immediately
+  by the save
+
+Memory is reset on profile close, when the add-on is disabled, and when
+interventions are disabled.
+
+**Messages** (`core/messages.py`):
+- Friendly, Strict and Ruthless each have 16 messages per distraction kind,
+  5 generic messages, and 3 escalation lines per level. Custom messages
+  are mixed in, or used alone with `personality: "custom"`, which falls back
+  to Friendly where the user has none.
+- Each pool is drawn through a **shuffle bag**: every message once per
+  round, with no immediate repeat across rounds. The `random.Random` is
+  injected for deterministic tests.
+- **Content rules** are enforced by tests:
+  - Inactivity messages never claim the user left Anki.
+  - Focus-loss messages never guess what they switched to.
+  - Messages are phase-neutral, since they can appear on either side of a card.
+  - Only escalation lines mention repetition. Only reminder lines say
+    "still", and they're only used while the distraction continues.
+  - Profanity appears only in Ruthless.
+  - No slurs, ability or intelligence insults, threats or self-harm.
+- Custom messages are used verbatim (no formatting), at most 50 per key
+  and 200 characters each.
+
+**Delivery channels:**
+
+| Channel | Mechanism | When | Status |
+|---|---|---|---|
+| In-app notice | `aqt.utils.tooltip(..., parent=mw)`, text HTML-escaped | Anki is the active app | Verified headless on Anki 25.7.5 and 26.9.4: shown, and Anki's active window and focus widget are unchanged. All platforms use Anki's own tooltip. |
+| Held notice | The same tooltip, prefixed "While you were away:" | Anki was in the background and no OS notification was sent. Shown on return, within 10 minutes and in the same session. One slot: newer messages replace older ones, and breaks and session ends discard it. | Verified headless (driven app-state). |
+| OS notification | `QSystemTrayIcon.showMessage`. The icon is created on first use and hidden at session end. | Anki in background, `system_notifications: true`, and the tray reports `isSystemTrayAvailable()` and `supportsMessages()`. Otherwise falls back to the held notice. | **Verified on macOS** by manual testing (Anki 26.9.4, delivered through Qt's `NSUserNotificationCenter` backend). Windows and Linux unverified. Offscreen Qt reports no tray, so headless runs exercise only the fallback. |
+| Speech | `PyQt6.QtTextToSpeech.QTextToSpeech`: one engine, `say()` is asynchronous, volume 0–1 | `voice_interventions: true`. Skipped while card audio plays or while still speaking (see below). Stopped on session end, break start, profile close and teardown. | **Verified on macOS** by manual testing, in Anki and while another app is in front. Windows (SAPI/WinRT) and Linux (speech-dispatcher) unverified. |
+
+**Speech playback state (3.1).** Measured on macOS with Qt 6.11's darwin
+engine:
+- **Under a Cocoa event loop** (real Anki): `say()` returns while `state()` is
+  still `Ready`. `stateChanged(Speaking)` follows on a later event-loop turn
+  (about 20 ms later), and `stateChanged(Ready)` when the utterance ends.
+- **Headless** (offscreen or core-only): those callbacks never arrive, and
+  `state()` stays `Ready` forever.
+
+So `state()` alone can't prevent overlap. If it is used alone,
+AVSpeechSynthesizer queues the next utterance and plays it late.
+`QtSpeaker` therefore counts as busy from `say()` until either:
+- the engine reports `Ready` after `Speaking` (Qt's completion signal), or
+- a conservative estimate expires: 1 s + 2 words/s, clamped to 2–60 s. macOS
+  speaks about 3 words/s, so the estimate errs long.
+
+A new message is never spoken while busy. Its speech is skipped, not queued,
+while the visual channels still run.
+
+None of the channels calls `activateWindow()`, `raise_()` or opens a modal
+dialog. The tooltip is a `Qt.ToolTip` window, Anki's own mechanism for
+transient notices during reviews. It doesn't take keyboard focus, so review
+shortcuts keep working. A new notice replaces the old one, so notices never
+stack.
+
+### Break mode (Phase 3)
+
+`ReviewSessionTracker.suspend_detection()` / `resume_detection(app_active)`:
+
+- **While suspended:** polls return nothing, focus changes are ignored, and
+  `record_distraction` is refused. Review events still update card timing
+  and review counts. Any open incident is closed.
+- **Every phase that overlaps the break** is `excluded_break` and never
+  enters the adaptive history, including the phase in progress when the
+  break starts or ends.
+- **On resume:** the idle clock, poll clock, focus detector and incidents
+  restart from that moment. You get a full threshold, or a full grace period
+  if Anki isn't in front, before anything is reported, so time spent on the
+  break is never punished.
+- **Suspension is tracker-wide, not per session.** A session started
+  during a break begins suspended.
+
+The controller starts breaks from the menu, checks expiry on every poll and
+before a session starts, and shows short confirmation notices. The break
+lives in `addon.py`:
+
+| Event | Effect on a break |
+|---|---|
+| Reconfiguration | Kept. The new tracker starts suspended. |
+| Leaving review | Kept. |
+| Profile close | Cancelled. |
+| Disabling the add-on | Cancelled. |
+| Quitting Anki | Discarded (in memory only). |
 
 ## Key decisions
 
@@ -271,9 +473,20 @@ through the controller's `distraction_listeners`.
 | Incidents close on review activity, not on returning to Anki | A quick look back at Anki between two absences is still one distraction period. |
 | Adaptive parameters as code constants | They are provisional. Exposing six statistical knobs before validation would be premature, so only on/off is configurable. |
 | Live config reload | `setConfigUpdatedAction` tears down and reinstalls. A session in progress ends as `reconfigured` and a new one starts if still reviewing. Session numbers continue across reinstalls. |
+| Level-triggered interventions, evaluated every tick against the current state (3.1) | Cooldown recovery and reminders fall out of one rule, and nothing stale can ever be delivered, because there is no queue to go stale. Replaced Phase 3's "act on `new_incident` and drop it during the cooldown", which let a continuing distraction escape forever. |
+| A reported absence ends its incident on return, and the idle clock restarts (3.1) | Re-arms focus-loss detection without grading, and keeps Phase 2's dedup within one absence. Restarting idle avoids punishing the return itself and avoids inactivity episodes with no incident. |
+| `InterventionMemory` with session carry-over on config save (3.1) | Saving the config mid-review no longer resets the cooldown (a quick double message) or escalation. Profile close and disabling still reset it. |
+| Speech busy-guard: Qt completion signal plus a length estimate (3.1) | Keeps the working QTextToSpeech backend, and stays correct when an engine reports state late or never. |
+| Decisions in `core`, delivery in a Qt-free dispatcher, Qt only in `delivery.py` | Every decision is unit-tested without Qt. The Qt layer is a few thin, failure-tolerant adapters. |
+| Anki's `tooltip` for in-app notices | Supported Anki API, non-modal, non-focusing, singleton. Matches how Anki reports its own transient events. |
+| Hold the in-app notice instead of interrupting when Anki is in the background | Never raises Anki or steals focus. OS notifications are unverified, so the dependable fallback is showing the message when the user returns. |
+| `QTextToSpeech` rather than `say`/PowerShell/`espeak` subprocesses | Bundled with Anki's PyQt6 on every platform. Asynchronous, cancellable and volume-controlled, with no shell or subprocess. It is the only direct `PyQt6` import (`aqt.qt` doesn't re-export it). |
+| OS notifications opt-in and labelled experimental | They need a tray/menu-bar icon, and delivery hasn't been verified on any platform. |
+| Escalation adds a count line instead of changing personality | Ruthless stays strictly opt-in, and the count is always true. |
+| Break state in memory, kept across reconfiguration | Saving the config shouldn't end a break. A new profile or a disabled add-on starts clean. |
 | Folder name `anki_bully` | A valid module name. AnkiWeb installs use a numeric folder name, so code relies on relative imports and `__name__`, never the literal name. |
 
-## Future: mobile companions
+## Future: mobile companions (Phases 6–8)
 
 `mobile/` will hold Android and iOS apps. The planned boundary: phones send
 only minimal, content-free events (for example `{"type": "distraction",
@@ -309,3 +522,31 @@ live in `core/` so it can be tested without Anki.
   so end-to-end tests drive `applicationStateChanged` with a stubbed
   `applicationState()`. Real app switching is covered by the manual
   checklist in DEVELOPMENT.md.
+
+## Known limitations (Phase 3 and 3.1)
+
+- **OS notifications are verified only on macOS.** Each is a separate
+  Notification Center entry. Reminders are rate-limited by the cooldown and
+  interval, but a long absence with reminders on leaves several entries.
+  While enabled, an icon appears in the menu bar or system tray during
+  sessions.
+- **Speech is verified only on macOS.** If an engine never reports
+  completion, the length estimate may hold back a reminder's speech for up
+  to 60 s. The visual reminder still appears.
+- **Messages are delivered no faster than detection.** Focus loss is
+  reported after the grace period, and the cooldown recovery and reminders
+  are checked once per 1 s tick.
+- **Held notices are a recap.** If OS notifications are off or unavailable, the
+  latest message is shown when you return ("While you were away:"), which is
+  just after that distraction resolved.
+- **Carry-over needs an immediate restart.** It applies only when saving
+  the config restarts review immediately. Disabling and re-enabling
+  interventions resets the counts.
+- **Message rules are partly heuristic.** Tests catch the likeliest
+  mistakes, but the library is reviewed by hand. Custom messages are the
+  user's responsibility.
+- **Another Anki tooltip replaces ours.** Anki's own transient notices (for
+  example "Card buried") replace ours, and vice versa.
+- **Headless runs on Anki 25.7.5 aren't isolated** from a running Anki.
+  25.7.5 ignores `ANKI_SINGLE_INSTANCE_KEY` (26.9.4 honors it), so run those
+  only while your own Anki is closed.

@@ -159,6 +159,8 @@ class ObservationOutcome(StrEnum):
     RECORDED = "recorded"
     RECORDED_SLOW = "recorded_slow"
     """Exceeded its threshold with no other evidence of distraction; recorded, capped."""
+    EXCLUDED_BREAK = "excluded_break"
+    """Overlapped an intentional break."""
     EXCLUDED_FOCUS_LOSS = "excluded_focus_loss"
     EXCLUDED_INTERRUPTED = "excluded_interrupted"
     EXCLUDED_INVALID = "excluded_invalid"
@@ -180,6 +182,8 @@ class PhaseObservation:
     focus_lost: bool = False
     interrupted: bool = False
     inactivity_detected: bool = False
+    on_break: bool = False
+    """The phase overlapped an intentional break (any part of it)."""
 
 
 @dataclass(frozen=True)
@@ -223,6 +227,8 @@ class AdaptiveThresholds:
 
     def _classify(self, obs: PhaseObservation) -> tuple[ObservationOutcome, float | None]:
         seconds = obs.seconds
+        if obs.on_break:
+            return ObservationOutcome.EXCLUDED_BREAK, None
         if (
             obs.phase not in TIMED_PHASES
             or not math.isfinite(seconds)

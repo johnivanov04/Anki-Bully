@@ -33,7 +33,7 @@ happened at time T", to your desktop over your local network after you pair
 them explicitly. They will not send app names, URLs, notification contents or
 any other phone data.
 
-## Current status (Phase 2)
+## Current status (Phase 3)
 
 During review sessions the add-on observes the following, and nothing else:
 
@@ -44,7 +44,7 @@ During review sessions the add-on observes the following, and nothing else:
   to, window titles, URLs, or anything typed.
 - **Whether one of Anki's own windows** (Browse, Edit, ...) is in front, and
   **whether card audio is playing**. Both are used only to avoid false
-  alarms.
+  alarms (and to avoid talking over card audio).
 
 What is kept, **in memory only**:
 
@@ -55,7 +55,33 @@ What is kept, **in memory only**:
   deck, date or grade attached. The history is cleared when the profile
   closes (switching profiles or quitting Anki) and when the add-on is
   disabled. It is never written to disk.
+- Intervention state: when the last message was shown (for the cooldown),
+  how many distractions and messages this review session has had (for
+  escalation and reminders), whether the current distraction has had its
+  message yet, and at most one message waiting to be shown when you return
+  to Anki. These are timestamps, counts and incident numbers only. They
+  survive saving the config, and are cleared on profile close and when the
+  add-on or its interventions are disabled.
+- Break state: when the current break ends. Cancelled on profile close.
 - Card IDs, only to recognise duplicate events, discarded with the session.
+
+### Interventions
+
+- **Messages** are chosen from the built-in library or your
+  `custom_messages`. Your custom messages are stored by Anki with your other
+  add-on settings (`meta.json` in the add-on folder). Anki Bully never writes
+  them to its log, not even in configuration warnings.
+- **In-app notices** use Anki's own tooltip, inside Anki's window.
+- **OS notifications** (off by default) are handed to your operating
+  system's notification service, which may keep them in its notification
+  history (for example, macOS Notification Center) until you clear them.
+- **Speech** (off by default) uses Qt's text-to-speech with your operating
+  system's built-in, local voices. The add-on never sends text to an online
+  speech service, and never passes message text to a shell or another program.
+- Nothing is recorded about how you respond to a message. Persistent
+  reminders (off by default) only check whether the same distraction is
+  still going (Anki still in the background, or still no review activity),
+  and use nothing beyond the signals listed above.
 
 Nothing is written to disk except Anki's own add-on log, at
 `~/Library/Application Support/Anki2/logs/addons/anki_bully/` on macOS. It
@@ -63,16 +89,17 @@ records lines like:
 
 ```
 Review session 3 started (fixed inactivity threshold 60 s, adaptive=True, focus-loss grace 5 s).
-Question-phase inactivity threshold is now adaptive: 31.2 s (from 20 observations).
 Distraction incident 1 in review session 3: focus loss: Anki not active for 5.4 s (grace 5 s, phase=question).
-Distraction incident 1 in review session 3 (continued): inactivity: no review activity for 31.5 s (adaptive threshold 31.2 s, phase=question).
+Intervention for distraction incident 1 in review session 3 (focus_loss, friendly, custom message, escalation level 1): held until Anki is active.
 Returned to Anki after 95.0 s away.
+Break started (5 minutes). Distraction detection paused.
 Review session 3 ended (left_review): 42 review(s) in 12m 05s, avg 15.3 s/card, 1 distraction incident(s) (inactivity signals 1, focus-loss signals 1), timing observations 80 recorded / 3 excluded.
 ```
 
 Log lines contain only session and incident numbers, durations, counts,
-thresholds and the review phase. They contain no card text, deck names, card
-or note IDs, grades, or application names. With Anki's add-on debug logging
+thresholds, the review phase, the personality, and which delivery channels
+were used. They contain no message text, card text, deck names, card or
+note IDs, grades, or application names. With Anki's add-on debug logging
 enabled, extra lines record each phase's duration and whether it was used
-for learning. When `enabled` is `false`, no hooks, signals or timers are
-registered at all.
+for learning. When `enabled` is `false`, no hooks, signals, timers or menu
+are registered at all.

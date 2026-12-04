@@ -9,12 +9,16 @@ that nudges users back to focus during reviews. Future companion mobile apps
 will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
-Current phase: **Phase 2, adaptive distraction detection (done).** The
-add-on detects inactivity (adaptive per-phase thresholds) and application
-focus loss, groups them into incidents, and only logs them. Do not implement
-later-phase features unless explicitly asked: interventions, notifications,
-audio, break mode, persistent history or analytics, dashboards, mobile. See
-`docs/ROADMAP.md`.
+Current phase: **Phase 3.1, intervention reliability (done).** The add-on
+detects inactivity (adaptive per-phase thresholds) and application focus
+loss, groups them into incidents, and intervenes with personality messages
+through an in-app notice, optional OS notifications and optional local
+speech. The intervention engine is level-triggered (re-evaluated every tick
+against the current distraction state), with a global cooldown, cooldown
+recovery, optional persistent reminders and optional escalation. Break mode
+lives in Tools → Anki Bully. Do not implement later-phase features unless explicitly
+asked: a settings dialog (Phase 4), persistent history or analytics (5),
+mobile communication and apps (6-8). See `docs/ROADMAP.md` (ten phases).
 
 ## Commands
 
@@ -44,6 +48,9 @@ Run all four before reporting work as done.
   a numeric ID, so the package name is not stable at runtime. Pass `__name__`
   to `mw.addonManager` APIs.
 - Import Qt only via `from aqt.qt import ...`, never from `PyQt6` directly.
+  Sole exception: `PyQt6.QtTextToSpeech` in `integration/delivery.py`
+  (`aqt.qt` doesn't re-export it), imported lazily and treated as
+  unavailable on `ImportError`.
 - No third-party runtime dependencies. Anki bundles everything the add-on can
   rely on.
 - Code must run on Python 3.12 (dev) and 3.13 (bundled with Anki 25.07+).
@@ -65,6 +72,27 @@ Run all four before reporting work as done.
   `ReviewSessionTracker.record_distraction()`.
 - Adaptive parameters (`AdaptiveSettings`) are provisional. Change them only
   with a documented reason, and keep `docs/ARCHITECTURE.md` in sync.
+- Interventions are decided by `core/interventions.py` from
+  `ReviewSessionTracker.distraction_state()` on every tick (never from a
+  queue of past events), and delivered by `integration/interventions.py`.
+  Keep incidents (distraction periods), detector episodes and interventions
+  (messages) distinct; see `docs/ARCHITECTURE.md`. State that must survive
+  reconfiguration goes in `InterventionMemory`, owned by `addon.py`. Every delivery channel must be
+  non-fatal and must never take keyboard focus, raise Anki, or use modal
+  dialogs. Never log message text (custom messages are user content); log
+  exception types, not exception messages, from delivery failures.
+- Built-in messages follow the content rules in `core/messages.py` (tested):
+  contextually accurate per distraction kind, phase-neutral, Ruthless only
+  by explicit choice, no slurs, threats or self-harm. Escalation never
+  changes the personality.
+- Breaks suspend detection via `ReviewSessionTracker.suspend_detection()`;
+  phases overlapping a break are `excluded_break`. Break state lives in
+  memory in `integration/addon.py`, survives reconfiguration, and is
+  cancelled on profile close and when disabled.
+- Speech must never overlap: `QtSpeaker` stays busy until Qt reports
+  completion or a conservative length estimate runs out.
+- Speech and OS notifications are local only. Never run a shell or
+  subprocess with message text.
 - Prefer polling public state (`applicationState()`, `activeWindow()`,
   `av_player.current_player`) over patching Anki internals.
 - Tests that advance time through the controller must tick the fake timer

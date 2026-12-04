@@ -57,5 +57,6 @@ files = ["anki_bully", "tests"]
 
 [[tool.mypy.overrides]]
 # aqt/anki are only imported under TYPE_CHECKING and may not be installed.
-module = ["aqt", "aqt.*", "anki", "anki.*"]
+# PyQt6 is imported directly only for QtTextToSpeech, which aqt.qt doesn't re-export.
+module = ["aqt", "aqt.*", "anki", "anki.*", "PyQt6", "PyQt6.*"]
 ignore_missing_imports = true

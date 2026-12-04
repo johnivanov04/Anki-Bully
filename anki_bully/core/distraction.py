@@ -9,6 +9,19 @@ diagnostics keep the full picture, but only the first carries
 interventions) should react to new incidents only, so one incident is never
 acted on twice.
 
+Three things are kept apart:
+
+- A **detector episode** is one uninterrupted condition seen by one
+  detector: a focus-loss episode lasts from the report (after the grace
+  period) until Anki is active again; an inactivity episode lasts from the
+  report until review activity (or until a reported absence ends, see
+  :class:`~.session.ReviewSessionTracker`).
+- An **incident** groups episodes that overlap in time into one distraction
+  period. It is what session summaries and escalation count.
+- An **intervention** is a message the add-on delivers. An incident gets at
+  most one first intervention, plus optional reminders while its episodes
+  are still active (:mod:`.interventions`).
+
 Events carry no card, note, deck or application information.
 """
 
@@ -47,6 +60,21 @@ class DistractionEvent:
     threshold_source: ThresholdSource
 
 
+@dataclass(frozen=True)
+class DistractionState:
+    """What is distracting the user right now, for level-triggered interventions."""
+
+    session_id: int
+    incident_id: int | None
+    """The open incident, if any."""
+    active: tuple[DistractionKind, ...]
+    """Detector episodes in progress (reported and not yet resolved)."""
+
+    @property
+    def distracted(self) -> bool:
+        return self.incident_id is not None and bool(self.active)
+
+
 class IncidentTracker:
     """Groups signals into incidents within one review session."""
 
@@ -58,6 +86,10 @@ class IncidentTracker:
     @property
     def incident_open(self) -> bool:
         return self._open_incident is not None
+
+    @property
+    def open_incident(self) -> int | None:
+        return self._open_incident
 
     @property
     def incidents(self) -> int:

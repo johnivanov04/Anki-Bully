@@ -13,7 +13,7 @@ from anki_bully.core.adaptive import (
     TimingHistory,
 )
 from anki_bully.core.common import ReviewPhase
-from anki_bully.core.distraction import DistractionEvent, DistractionKind
+from anki_bully.core.distraction import DistractionEvent, DistractionKind, DistractionState
 from anki_bully.core.session import EndReason, ReviewSessionTracker
 from tests.fakes import FakeClock
 
@@ -448,18 +448,49 @@ def test_inactivity_then_focus_loss_is_one_incident(env: Env) -> None:
     ]
 
 
-def test_returning_without_reviewing_keeps_incident_open(env: Env) -> None:
+def test_returning_resolves_the_focus_loss_incident(env: Env) -> None:
+    """Phase 3.1: leaving again after a return is a new incident, without grading."""
     env.new_card()
     env.tracker.app_deactivated()
     env.wait(10)
     env.tracker.app_activated()
-    env.wait(10)
+    assert not env.tracker.incident_open
+    env.wait(3)
     env.tracker.app_deactivated()  # left again before doing anything
     env.wait(10)
     assert env.kinds() == [
         (DistractionKind.FOCUS_LOSS, 1, True),
+        (DistractionKind.FOCUS_LOSS, 2, True),
+    ]
+
+
+def test_brief_return_within_grace_does_not_resolve(env: Env) -> None:
+    """Only a *reported* absence is resolved by coming back."""
+    env.new_card()
+    env.wait(int(FIXED))  # inactivity incident 1, in Anki
+    env.tracker.app_deactivated()
+    env.wait(2)
+    env.tracker.app_activated()  # back before the grace period
+    assert env.tracker.incident_open
+    env.tracker.app_deactivated()
+    env.wait(10)
+    assert env.kinds() == [
+        (DistractionKind.INACTIVITY, 1, True),
         (DistractionKind.FOCUS_LOSS, 1, False),
     ]
+
+
+def test_return_starts_a_new_idle_period(env: Env) -> None:
+    """Coming back is never punished at once; inactivity is then judged on its own."""
+    env.new_card()
+    env.tracker.app_deactivated()
+    env.wait(100)  # focus loss, then inactivity, one incident
+    env.tracker.app_activated()
+    env.wait(int(FIXED) - 1)
+    assert len(env.events) == 2
+    env.wait(1)
+    assert env.kinds()[-1] == (DistractionKind.INACTIVITY, 2, True)
+    assert env.events[-1].elapsed_seconds == FIXED
 
 
 def test_review_activity_closes_incident(env: Env) -> None:
@@ -511,3 +542,68 @@ def test_events_carry_no_card_identifiers(env: Env) -> None:
             "threshold_seconds",
             "threshold_source",
         }
+
+
+# -- Distraction state snapshot (Phase 3.1) -------------------------------------------------
+
+
+def test_state_is_none_outside_a_session_and_on_a_break() -> None:
+    e = Env()
+    assert e.tracker.distraction_state() is None
+    e.tracker.start_session()
+    assert e.tracker.distraction_state() == DistractionState(1, None, ())
+    e.tracker.suspend_detection()
+    assert e.tracker.distraction_state() is None
+
+
+def test_state_lists_active_episodes(env: Env) -> None:
+    env.new_card()
+    env.wait(int(FIXED))
+    assert env.tracker.distraction_state() == DistractionState(1, 1, (DistractionKind.INACTIVITY,))
+    env.tracker.app_deactivated()
+    env.wait(int(GRACE))
+    assert env.tracker.distraction_state() == DistractionState(
+        1, 1, (DistractionKind.FOCUS_LOSS, DistractionKind.INACTIVITY)
+    )
+    env.tracker.app_activated()
+    assert env.tracker.distraction_state() == DistractionState(1, None, ())
+
+
+def test_focus_loss_is_not_active_before_the_grace_period(env: Env) -> None:
+    env.new_card()
+    env.tracker.app_deactivated()
+    env.wait(int(GRACE) - 1)
+    assert env.tracker.distraction_state() == DistractionState(1, None, ())
+
+
+def test_paused_inactivity_is_not_active(env: Env) -> None:
+    env.new_card()
+    env.wait(int(FIXED))
+    env.wait(3, in_anki_dialog=True)
+    state = env.tracker.distraction_state()
+    assert state is not None
+    assert state.incident_id == 1
+    assert state.active == ()
+    assert not state.distracted
+
+
+def test_unreported_focus_loss_detection_has_no_episode() -> None:
+    e = Env(report_focus_loss=False)
+    e.tracker.start_session()
+    e.new_card()
+    e.tracker.app_deactivated()
+    e.wait(30)
+    state = e.tracker.distraction_state()
+    assert state is not None
+    assert DistractionKind.FOCUS_LOSS not in state.active
+
+
+def test_external_kinds_stay_active_until_the_incident_closes(env: Env) -> None:
+    card = env.new_card()
+    phone: DistractionKind = "phone"  # type: ignore[assignment]
+    env.tracker.record_distraction(phone, 1.0, 1.0)
+    state = env.tracker.distraction_state()
+    assert state is not None
+    assert state.active == (phone,)
+    env.tracker.answer_shown(card)
+    assert env.tracker.distraction_state() == DistractionState(1, None, ())

@@ -1,8 +1,10 @@
 **Anki Bully settings**
 
+*Detection*
+
 - `enabled` (`true`/`false`, default `true`): master switch for the add-on.
-  When `false`, no review hooks, signals or timers are registered, and the
-  in-memory timing history is discarded.
+  When `false`, no review hooks, signals, timers or menu are registered, the
+  in-memory timing history is discarded and any break is cancelled.
 - `inactivity_threshold_seconds` (number from 5 to 3600, default `60`): how
   long a review may go without activity (a new question, an answer reveal or
   a grade) before it counts as inactive. With adaptive detection on, this
@@ -19,7 +21,53 @@
 - `focus_loss_grace_seconds` (number from 1 to 300, default `5`): how long
   you can be away from Anki before it counts.
 
+*Interventions*
+
+- `interventions_enabled` (`true`/`false`, default `true`): react to
+  distractions. When `false`, distractions are only written to the add-on's
+  log.
+- `personality` (default `"friendly"`): `"friendly"` (encouraging),
+  `"strict"` (firm), `"ruthless"` (insults and **profanity**; only used if
+  you choose it here) or `"custom"` (only your own messages).
+- `intervention_cooldown_seconds` (number from 0 to 3600, default `30`):
+  after a message, no other message is shown for this long. A distraction
+  that starts during the cooldown gets its message when the cooldown ends,
+  but only if you're still distracted then.
+- `escalation` (`true`/`false`, default `false`): from the second
+  distraction in a review session, add a line saying how many there have
+  been. The count restarts with each session. The personality never changes.
+- `persistent_reminders` (`true`/`false`, default `false`): while you stay
+  distracted (still away from Anki, or still not reviewing), repeat a short
+  "still..." reminder. Reminders stop as soon as you come back or review, and
+  during breaks.
+- `reminder_interval_seconds` (number from 10 to 3600, default `30`): time
+  between reminders. The cooldown still applies.
+- `visual_notifications` (`true`/`false`, default `true`): show a small
+  notice over Anki's window. It never takes keyboard focus; click it to
+  dismiss it. If Anki is in the background, the notice waits until you come
+  back.
+- `system_notifications` (`true`/`false`, default `false`, experimental):
+  while Anki is in the background, try an operating-system notification
+  instead (shows an Anki Bully icon in the menu bar/system tray during
+  reviews). Falls back to the in-Anki notice where unsupported.
+- `voice_interventions` (`true`/`false`, default `false`): also read the
+  message aloud with your computer's built-in, offline text-to-speech. Skipped
+  while card audio plays or another message is still being spoken.
+- `voice_volume` (number from 0 to 1, default `0.8`): speech volume.
+- `custom_messages`: your own messages, as lists of text (up to 50 per list,
+  200 characters each): `"inactivity"` for inactivity, `"focus_loss"` for
+  switching away, `"any"` for both. They're mixed into the chosen
+  personality's messages, or used alone with `"personality": "custom"`.
+  Example: `{"inactivity": ["Eyes on the card."], "focus_loss": [], "any": []}`
+
+*Breaks:* **Tools → Anki Bully** starts a 1-, 5- or 10-minute break, during
+which nothing is detected or said, or ends a break early.
+
+Coming back to Anki after being away ends that distraction: leaving again
+counts as a new one, even if you haven't reviewed a card in between.
+
 Changes take effect as soon as you save. A review session in progress is
-ended and a new one starts. The learned timing history is kept. Invalid
-values fall back to their defaults and are reported in the add-on's log.
-Anki Bully never stores card content or personal data.
+ended and a new one starts. The learned timing history, any break, the
+cooldown and this session's distraction count are kept. Invalid values fall back to their defaults and are reported in the
+add-on's log (without the text of your custom messages). Anki Bully never
+stores card content or personal data.

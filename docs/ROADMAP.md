@@ -1,8 +1,21 @@
 # Roadmap
 
-Phases are delivered in order. Each one ships tested, documented and within
+Ten phases, delivered in order. Each one ships tested, documented and within
 the [privacy guarantees](PRIVACY.md). Scope beyond the current phase is a
 proposal and may change.
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Project foundation | ✅ |
+| 1 | Review session tracking and basic inactivity | ✅ |
+| 2 | Adaptive distraction detection | ✅ |
+| 3 | Intervention engine (3.1: reliability) | ✅ current |
+| 4 | Settings interface | planned |
+| 5 | Local analytics | planned |
+| 6 | Mobile communication | planned |
+| 7 | Android companion app | planned |
+| 8 | iOS companion app | planned |
+| 9 | Production release | planned |
 
 ## Phase 0: Project foundation ✅
 
@@ -23,10 +36,10 @@ proposal and may change.
   once per idle period and checked by a 1 s non-blocking Qt timer
 - Content-free diagnostic logging. Session data is kept in memory only.
 - Live config reload. Safe under repeated initialization.
-- No user-facing interventions yet. Inactivity is only logged, and nudges move
-  to Phase 4.
+- No user-facing interventions yet. Inactivity was only logged; nudges came
+  in Phase 3.
 
-## Phase 2: Adaptive distraction detection ✅ (current)
+## Phase 2: Adaptive distraction detection ✅
 
 This phase merged the former "adaptive inactivity" and "desktop focus
 detection" phases.
@@ -47,15 +60,44 @@ detection" phases.
 - Legitimate interruptions handled: Anki dialogs, audio playback, progress
   dialogs and a busy UI thread.
 
-## Phase 3: Humorous interventions
+## Phase 3: Intervention engine ✅ (current)
 
-- First user-facing nudge on a *new* distraction incident (in-app, no OS
-  notifications required)
-- "I'm on a break" mode that suspends detection
-- Customizable message packs and escalation levels
-- Optional voice lines via the OS's local text-to-speech, no cloud TTS
+- Pure-Python engine that reacts only to *new* distraction incidents, with a
+  global 30 s cooldown (suppressed, never queued) and optional per-session
+  escalation
+- Personalities: Friendly (default), Strict, Ruthless (opt-in, profanity),
+  plus custom messages. At least 15 context-accurate messages per
+  personality per distraction type, chosen with shuffle bags
+- In-app notices through Anki's tooltip (never takes focus). In the
+  background: an experimental OS notification, or the notice waits until
+  Anki is active again
+- Optional voice through Qt's local text-to-speech (off by default, never
+  overlapping, cancelled on session end, break or shutdown)
+- Break mode (1/5/10 minutes or until resumed) from **Tools → Anki Bully**,
+  which suspends detection and excludes break time from adaptive learning
+- Validated, backwards-compatible config; failures in any delivery channel
+  are non-fatal
 
-## Phase 4: Local analytics
+### Phase 3.1: Intervention reliability ✅
+
+- Level-triggered engine: a distraction that starts during the cooldown is
+  reconsidered when the cooldown ends, against the *current* state (never a
+  queued, stale message)
+- Optional persistent reminders while a distraction continues
+  (`persistent_reminders`, `reminder_interval_seconds`)
+- Returning to Anki resolves a focus-loss incident, so leaving again is a
+  new incident without grading a card
+- Speech busy-guard: Qt's completion signal, with a conservative length
+  estimate where the engine doesn't report state
+- Cooldown and session escalation survive saving the config
+
+## Phase 4: Settings interface
+
+- A proper settings dialog replacing the raw JSON config editor: detection,
+  personality preview, channels, custom message editor
+- Accessible, keyboard-friendly controls; break controls and status
+
+## Phase 5: Local analytics
 
 - Optional persistence of the adaptive history and distraction counts in
   `user_files/`, with export and delete controls
@@ -64,8 +106,25 @@ detection" phases.
 - Local focus/distraction statistics view
 - Calibrating the provisional adaptive parameters against real usage
 
-## Phase 5: Mobile companion apps
+## Phase 6: Mobile communication
 
-- Versioned, documented local event protocol
-- Explicit pairing and local-network transport
-- Android and iOS apps that send minimal distraction events
+- Versioned, documented local event protocol (parsed in `core/`)
+- Explicit pairing and local-network transport in the desktop add-on; no
+  cloud relay
+- A new `DistractionKind` for companion signals, flowing through the
+  existing incident and intervention pipeline
+
+## Phase 7: Android companion app
+
+- Sends minimal, content-free distraction events to a paired desktop
+- No app names, URLs or notification contents ever leave the phone
+
+## Phase 8: iOS companion app
+
+- Same protocol and privacy guarantees as Android, within iOS platform limits
+
+## Phase 9: Production release
+
+- AnkiWeb listing and `.ankiaddon` packaging automation
+- Verified platform matrix (macOS, Windows, Linux) for notifications and speech
+- Release process, versioning, user documentation and support policy

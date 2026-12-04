@@ -11,8 +11,10 @@ import pytest
 
 import anki_bully
 from anki_bully.core.adaptive import ThresholdSource, TimingHistory
+from anki_bully.core.breaks import BreakTimer
 from anki_bully.core.common import ReviewPhase
 from anki_bully.core.config import AddonConfig
+from anki_bully.core.interventions import InterventionMemory
 from anki_bully.integration import addon
 from tests.fakes import FakeAnki, FakeCard, FakeClock
 
@@ -36,6 +38,8 @@ def _reset_addon_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # Depends on monkeypatch so teardown runs while the fake aqt is still installed.
     monkeypatch.setattr(addon, "_next_session_id", 1)
     monkeypatch.setattr(addon, "_history", TimingHistory())
+    monkeypatch.setattr(addon, "_breaks", BreakTimer())
+    monkeypatch.setattr(addon, "_intervention_memory", InterventionMemory())
     yield
     addon.teardown()
 

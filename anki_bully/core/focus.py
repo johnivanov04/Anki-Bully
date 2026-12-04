@@ -27,6 +27,11 @@ class FocusLossDetector:
     def is_away(self) -> bool:
         return self._away_since is not None
 
+    @property
+    def reported(self) -> bool:
+        """The current absence has reached the grace period and been reported."""
+        return self._away_since is not None and self._reported
+
     def lost(self, now: float) -> None:
         """Anki stopped being the active application. Repeated calls are ignored."""
         if self._away_since is None:

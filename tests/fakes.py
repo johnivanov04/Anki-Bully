@@ -13,6 +13,10 @@ and the 25.07 sources) fires the hooks this add-on uses:
   ``activeWindow()`` becomes ``None``. Opening one of Anki's own dialogs only
   changes ``activeWindow()``.
 - Progress dialogs: Anki's repeating ``progress.timer`` silently skips ticks.
+
+Phase 3 adds fakes for ``aqt.utils.tooltip``, the Tools menu (``QMenu`` and
+``QAction``), ``QSystemTrayIcon`` and ``PyQt6.QtTextToSpeech``. Their state
+can be inspected and their failure modes switched on.
 """
 
 from __future__ import annotations
@@ -170,6 +174,201 @@ class FakeAvPlayer:
         self.current_player: object | None = None
 
 
+class FakeAction:
+    def __init__(self, text: str = "", menu: FakeMenu | None = None) -> None:
+        self._text = text
+        self.menu = menu
+        self.enabled = True
+        self.triggered = FakeSignal()
+
+    def text(self) -> str:
+        return self._text
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt API name)
+        self._text = text
+
+    def setEnabled(self, enabled: bool) -> None:  # noqa: N802 (Qt API name)
+        self.enabled = enabled
+
+    def trigger(self) -> None:
+        """What a click does: ``triggered(checked=False)``."""
+        assert self.enabled, "disabled menu items can't be clicked"
+        self.triggered.emit(False)
+
+
+class FakeMenu:
+    def __init__(self, title: str = "", parent: object = None) -> None:
+        self.title = title
+        self.parent = parent
+        self.items: list[FakeAction | None] = []
+        self.aboutToShow = FakeSignal()
+        self.deleted = False
+
+    def addAction(self, text: str) -> FakeAction:  # noqa: N802 (Qt API name)
+        action = FakeAction(text)
+        self.items.append(action)
+        return action
+
+    def addSeparator(self) -> None:  # noqa: N802 (Qt API name)
+        self.items.append(None)
+
+    def addMenu(self, menu: FakeMenu) -> FakeAction:  # noqa: N802 (Qt API name)
+        action = FakeAction(menu.title, menu)
+        self.items.append(action)
+        return action
+
+    def removeAction(self, action: FakeAction) -> None:  # noqa: N802 (Qt API name)
+        self.items.remove(action)
+
+    def deleteLater(self) -> None:  # noqa: N802 (Qt API name)
+        self.deleted = True
+
+    @property
+    def actions(self) -> list[FakeAction]:
+        return [a for a in self.items if a is not None]
+
+    def open(self) -> None:
+        """What opening the menu does: ``aboutToShow``."""
+        self.aboutToShow.emit()
+
+    def action(self, text_prefix: str) -> FakeAction:
+        matches = [a for a in self.actions if a.text().startswith(text_prefix)]
+        assert len(matches) == 1, f"{text_prefix!r} matches {[a.text() for a in self.actions]}"
+        return matches[0]
+
+
+class FakeTrayIcon:
+    """``QSystemTrayIcon``; class attributes control availability."""
+
+    tray_available = True
+    supports_messages = True
+    fail_on_show_message = False
+    instances: list[FakeTrayIcon] = []  # noqa: RUF012 (reset per test by FakeAnki)
+
+    class MessageIcon(Enum):
+        NoIcon = 0
+        Information = 1
+
+    def __init__(self, icon: object, parent: object) -> None:
+        self.visible = False
+        self.deleted = False
+        self.tooltip = ""
+        self.messages: list[tuple[str, str]] = []
+        FakeTrayIcon.instances.append(self)
+
+    @classmethod
+    def isSystemTrayAvailable(cls) -> bool:  # noqa: N802 (Qt API name)
+        return cls.tray_available
+
+    @classmethod
+    def supportsMessages(cls) -> bool:  # noqa: N802 (Qt API name)
+        return cls.supports_messages
+
+    def setToolTip(self, text: str) -> None:  # noqa: N802 (Qt API name)
+        self.tooltip = text
+
+    def isVisible(self) -> bool:  # noqa: N802 (Qt API name)
+        return self.visible
+
+    def show(self) -> None:
+        self.visible = True
+
+    def hide(self) -> None:
+        self.visible = False
+
+    def deleteLater(self) -> None:  # noqa: N802 (Qt API name)
+        self.deleted = True
+
+    def showMessage(  # noqa: N802 (Qt API name)
+        self, title: str, text: str, icon: object, msecs: int
+    ) -> None:
+        if FakeTrayIcon.fail_on_show_message:
+            raise RuntimeError("notification backend failed")
+        assert self.visible, "Qt only shows messages for a visible tray icon"
+        self.messages.append((title, text))
+
+
+class FakeSpeechState(Enum):
+    Ready = 0
+    Speaking = 1
+    Paused = 2
+    Error = 3
+    Synthesizing = 4
+
+
+class FakeSpeechErrorReason(Enum):
+    NoError = 0
+    Initialization = 1
+
+
+class FakeTextToSpeech:
+    """``PyQt6.QtTextToSpeech.QTextToSpeech``.
+
+    ``playing`` is the ground truth: an utterance plays from ``say()`` until
+    :meth:`finish` or ``stop()``. Starting another while one plays fails the
+    test, whatever the engine reports. With ``reports_state`` (the default)
+    the engine emits ``stateChanged`` like Qt's macOS engine under a Cocoa
+    event loop; without it, ``state()`` stays ``Ready`` and nothing is
+    emitted, as observed headless.
+    """
+
+    State = FakeSpeechState
+    instances: list[FakeTextToSpeech] = []  # noqa: RUF012 (reset per test by FakeAnki)
+    init_state = FakeSpeechState.Ready
+    fail_on_init = False
+    reports_state = True
+
+    def __init__(self, parent: object = None) -> None:
+        if FakeTextToSpeech.fail_on_init:
+            raise RuntimeError("no speech plugin")
+        self._state = FakeTextToSpeech.init_state
+        self.stateChanged = FakeSignal()
+        self.volume = 1.0
+        self.spoken: list[str] = []
+        self.playing = False
+        self.stop_calls = 0
+        self.deleted = False
+        FakeTextToSpeech.instances.append(self)
+
+    def state(self) -> FakeSpeechState:
+        return self._state
+
+    def engine(self) -> str:
+        return "fake"
+
+    def errorReason(self) -> FakeSpeechErrorReason:  # noqa: N802 (Qt API name)
+        return FakeSpeechErrorReason.Initialization
+
+    def setVolume(self, volume: float) -> None:  # noqa: N802 (Qt API name)
+        self.volume = volume
+
+    def say(self, text: str) -> None:
+        assert not self.playing, "the add-on must not overlap speech"
+        self.spoken.append(text)
+        self.playing = True
+        self._set_state(FakeSpeechState.Speaking)
+
+    def stop(self) -> None:
+        self.stop_calls += 1
+        if self.playing:
+            self.playing = False
+            self._set_state(FakeSpeechState.Ready)
+
+    def finish(self) -> None:
+        """The utterance finished playing."""
+        self.playing = False
+        self._set_state(FakeSpeechState.Ready)
+
+    def deleteLater(self) -> None:  # noqa: N802 (Qt API name)
+        self.deleted = True
+
+    def _set_state(self, state: FakeSpeechState) -> None:
+        if not FakeTextToSpeech.reports_state or state is self._state:
+            return
+        self._state = state
+        self.stateChanged.emit(state)
+
+
 class FakeAddonManager:
     def __init__(self, config: dict[str, Any] | None) -> None:
         self.config = config
@@ -218,6 +417,17 @@ class FakeMainWindow:
         self.progress = FakeProgress(timers)
         self.state = "deckBrowser"
         self.app = FakeApp(self)
+        self.form = types.SimpleNamespace(menuTools=FakeMenu("&Tools"))
+
+    def windowIcon(self) -> object:  # noqa: N802 (Qt API name)
+        return object()
+
+
+@dataclass(frozen=True)
+class Tooltip:
+    html: str
+    period: int
+    parent: object
 
 
 class FakeAnki:
@@ -229,17 +439,62 @@ class FakeAnki:
         self.timers = FakeTimerFactory()
         self.mw = FakeMainWindow(config, self.timers)
         self.av_player = FakeAvPlayer()
+        self.tooltips: list[Tooltip] = []
+        self.tooltip_error: Exception | None = None
         fake_aqt = types.ModuleType("aqt")
         fake_qt = types.ModuleType("aqt.qt")
         fake_sound = types.ModuleType("aqt.sound")
+        fake_utils = types.ModuleType("aqt.utils")
         fake_aqt.gui_hooks = self.hooks  # type: ignore[attr-defined]
         fake_qt.Qt = types.SimpleNamespace(  # type: ignore[attr-defined]
             ApplicationState=FakeApplicationState
         )
+        fake_qt.QMenu = FakeMenu  # type: ignore[attr-defined]
+        fake_qt.QSystemTrayIcon = FakeTrayIcon  # type: ignore[attr-defined]
         fake_sound.av_player = self.av_player  # type: ignore[attr-defined]
+        fake_utils.tooltip = self._tooltip  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, "aqt", fake_aqt)
         monkeypatch.setitem(sys.modules, "aqt.qt", fake_qt)
         monkeypatch.setitem(sys.modules, "aqt.sound", fake_sound)
+        monkeypatch.setitem(sys.modules, "aqt.utils", fake_utils)
+        # Speech: a fake QtTextToSpeech, reset for every test.
+        fake_pyqt = types.ModuleType("PyQt6")
+        fake_tts = types.ModuleType("PyQt6.QtTextToSpeech")
+        fake_tts.QTextToSpeech = FakeTextToSpeech  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "PyQt6", fake_pyqt)
+        monkeypatch.setitem(sys.modules, "PyQt6.QtTextToSpeech", fake_tts)
+        for cls, attrs in (
+            (FakeTrayIcon, {"tray_available": True, "supports_messages": True}),
+            (FakeTrayIcon, {"fail_on_show_message": False, "instances": []}),
+            (FakeTextToSpeech, {"init_state": FakeSpeechState.Ready, "fail_on_init": False}),
+            (FakeTextToSpeech, {"reports_state": True}),
+            (FakeTextToSpeech, {"instances": []}),
+        ):
+            for name, value in attrs.items():
+                monkeypatch.setattr(cls, name, value)
+
+    def _tooltip(self, msg: str, period: int = 3000, parent: object = None) -> None:
+        if self.tooltip_error is not None:
+            raise self.tooltip_error
+        self.tooltips.append(Tooltip(msg, period, parent))
+
+    # -- Phase 3 helpers ----------------------------------------------------------
+
+    @property
+    def bully_menu(self) -> FakeMenu:
+        tools: FakeMenu = self.mw.form.menuTools
+        menus = [a.menu for a in tools.actions if a.menu is not None]
+        assert len(menus) == 1, f"expected one Anki Bully menu, found {len(menus)}"
+        return menus[0]
+
+    @property
+    def speech(self) -> FakeTextToSpeech:
+        assert len(FakeTextToSpeech.instances) >= 1, "no speech engine was created"
+        return FakeTextToSpeech.instances[-1]
+
+    @property
+    def tray_messages(self) -> list[tuple[str, str]]:
+        return [m for icon in FakeTrayIcon.instances for m in icon.messages]
 
     # -- Time ---------------------------------------------------------------
 

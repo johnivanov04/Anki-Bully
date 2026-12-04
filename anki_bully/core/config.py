@@ -5,6 +5,9 @@ defaults merged with the user's edits). This module turns that dict into an
 immutable, validated :class:`AddonConfig`. Invalid values never raise: they
 fall back to the default and are reported as warnings, so a hand-edited config
 can't break Anki's startup.
+
+Warnings may quote invalid setting values, except custom messages: their
+text is never included in a warning (or anywhere else in the log).
 """
 
 from __future__ import annotations
@@ -14,10 +17,27 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
+from .interventions import (
+    DEFAULT_COOLDOWN_SECONDS,
+    DEFAULT_REMINDER_INTERVAL_SECONDS,
+    MIN_REMINDER_INTERVAL_SECONDS,
+    InterventionSettings,
+)
+from .messages import (
+    CUSTOM_MESSAGE_KEYS,
+    MAX_CUSTOM_MESSAGE_LENGTH,
+    MAX_CUSTOM_MESSAGES_PER_KEY,
+    CustomMessages,
+    Personality,
+)
+
 MIN_INACTIVITY_THRESHOLD_SECONDS = 5.0
 MAX_INACTIVITY_THRESHOLD_SECONDS = 3600.0
 MIN_FOCUS_GRACE_SECONDS = 1.0
 MAX_FOCUS_GRACE_SECONDS = 300.0
+MIN_COOLDOWN_SECONDS = 0.0
+MAX_COOLDOWN_SECONDS = 3600.0
+MAX_REMINDER_INTERVAL_SECONDS = 3600.0
 
 
 @dataclass(frozen=True)
@@ -30,6 +50,32 @@ class AddonConfig:
     adaptive_inactivity: bool = True
     focus_loss_detection: bool = True
     focus_loss_grace_seconds: float = 5.0
+    # Phase 3: interventions.
+    interventions_enabled: bool = True
+    personality: Personality = Personality.FRIENDLY
+    intervention_cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
+    escalation: bool = False
+    # Phase 3.1: reminders while a distraction continues.
+    persistent_reminders: bool = False
+    reminder_interval_seconds: float = DEFAULT_REMINDER_INTERVAL_SECONDS
+    visual_notifications: bool = True
+    system_notifications: bool = False
+    """Experimental: OS notifications while Anki is in the background."""
+    voice_interventions: bool = False
+    voice_volume: float = 0.8
+    custom_messages: CustomMessages = field(default_factory=CustomMessages)
+
+    def intervention_settings(self) -> InterventionSettings:
+        return InterventionSettings(
+            enabled=self.interventions_enabled,
+            cooldown_seconds=self.intervention_cooldown_seconds,
+            escalation=self.escalation,
+            persistent_reminders=self.persistent_reminders,
+            reminder_interval_seconds=self.reminder_interval_seconds,
+            visual=self.visual_notifications,
+            system_notifications=self.system_notifications,
+            voice=self.voice_interventions,
+        )
 
 
 @dataclass(frozen=True)
@@ -53,7 +99,7 @@ def parse_config(raw: Mapping[str, Any] | None) -> ConfigParseResult:
 
     config = AddonConfig(
         enabled=_parse_bool(raw, "enabled", defaults.enabled, warnings),
-        inactivity_threshold_seconds=_parse_seconds(
+        inactivity_threshold_seconds=_parse_number(
             raw,
             "inactivity_threshold_seconds",
             defaults.inactivity_threshold_seconds,
@@ -67,7 +113,7 @@ def parse_config(raw: Mapping[str, Any] | None) -> ConfigParseResult:
         focus_loss_detection=_parse_bool(
             raw, "focus_loss_detection", defaults.focus_loss_detection, warnings
         ),
-        focus_loss_grace_seconds=_parse_seconds(
+        focus_loss_grace_seconds=_parse_number(
             raw,
             "focus_loss_grace_seconds",
             defaults.focus_loss_grace_seconds,
@@ -75,6 +121,41 @@ def parse_config(raw: Mapping[str, Any] | None) -> ConfigParseResult:
             MAX_FOCUS_GRACE_SECONDS,
             warnings,
         ),
+        interventions_enabled=_parse_bool(
+            raw, "interventions_enabled", defaults.interventions_enabled, warnings
+        ),
+        personality=_parse_personality(raw, defaults.personality, warnings),
+        intervention_cooldown_seconds=_parse_number(
+            raw,
+            "intervention_cooldown_seconds",
+            defaults.intervention_cooldown_seconds,
+            MIN_COOLDOWN_SECONDS,
+            MAX_COOLDOWN_SECONDS,
+            warnings,
+        ),
+        escalation=_parse_bool(raw, "escalation", defaults.escalation, warnings),
+        persistent_reminders=_parse_bool(
+            raw, "persistent_reminders", defaults.persistent_reminders, warnings
+        ),
+        reminder_interval_seconds=_parse_number(
+            raw,
+            "reminder_interval_seconds",
+            defaults.reminder_interval_seconds,
+            MIN_REMINDER_INTERVAL_SECONDS,
+            MAX_REMINDER_INTERVAL_SECONDS,
+            warnings,
+        ),
+        visual_notifications=_parse_bool(
+            raw, "visual_notifications", defaults.visual_notifications, warnings
+        ),
+        system_notifications=_parse_bool(
+            raw, "system_notifications", defaults.system_notifications, warnings
+        ),
+        voice_interventions=_parse_bool(
+            raw, "voice_interventions", defaults.voice_interventions, warnings
+        ),
+        voice_volume=_parse_number(raw, "voice_volume", defaults.voice_volume, 0.0, 1.0, warnings),
+        custom_messages=_parse_custom_messages(raw, warnings),
     )
     known = {f.name for f in fields(AddonConfig)}
     warnings.extend(f"Ignoring unknown config key {key!r}." for key in sorted(set(raw) - known))
@@ -89,7 +170,7 @@ def _parse_bool(raw: Mapping[str, Any], key: str, default: bool, warnings: list[
     return value
 
 
-def _parse_seconds(
+def _parse_number(
     raw: Mapping[str, Any],
     key: str,
     default: float,
@@ -111,3 +192,71 @@ def _parse_seconds(
         )
         return default
     return float(value)
+
+
+def _parse_personality(
+    raw: Mapping[str, Any], default: Personality, warnings: list[str]
+) -> Personality:
+    value = raw.get("personality", default)
+    if isinstance(value, str):
+        try:
+            return Personality(value.strip().lower())
+        except ValueError:
+            pass
+    choices = ", ".join(repr(p.value) for p in Personality)
+    warnings.append(
+        f"'personality' must be one of {choices}, got {_short_repr(value)}; using default."
+    )
+    return default
+
+
+def _parse_custom_messages(raw: Mapping[str, Any], warnings: list[str]) -> CustomMessages:
+    """Validate ``custom_messages``. Warnings never contain message text."""
+    value = raw.get("custom_messages")
+    if value is None:
+        return CustomMessages()
+    if not isinstance(value, Mapping):
+        warnings.append(
+            "'custom_messages' must be an object with 'inactivity', 'focus_loss' and "
+            "'any' lists; ignoring custom messages."
+        )
+        return CustomMessages()
+    unknown = sorted(str(key) for key in value if key not in CUSTOM_MESSAGE_KEYS)
+    if unknown:
+        warnings.append(
+            f"Ignoring {len(unknown)} unknown 'custom_messages' key(s) "
+            f"({', '.join(_short_repr(k) for k in unknown)}); expected "
+            f"{', '.join(repr(k) for k in CUSTOM_MESSAGE_KEYS)}."
+        )
+    parsed: dict[str, tuple[str, ...]] = {}
+    for key, field_name in CUSTOM_MESSAGE_KEYS.items():
+        messages = value.get(key, [])
+        if not isinstance(messages, list):
+            warnings.append(f"'custom_messages.{key}' must be a list of strings; ignoring it.")
+            continue
+        kept: list[str] = []
+        dropped = 0
+        for message in messages:
+            text = message.strip() if isinstance(message, str) else ""
+            if text and len(text) <= MAX_CUSTOM_MESSAGE_LENGTH:
+                kept.append(text)
+            else:
+                dropped += 1
+        if dropped:
+            warnings.append(
+                f"Ignoring {dropped} 'custom_messages.{key}' entr{'y' if dropped == 1 else 'ies'}: "
+                f"each must be non-empty text of at most {MAX_CUSTOM_MESSAGE_LENGTH} characters."
+            )
+        if len(kept) > MAX_CUSTOM_MESSAGES_PER_KEY:
+            warnings.append(
+                f"'custom_messages.{key}' has {len(kept)} messages; "
+                f"using the first {MAX_CUSTOM_MESSAGES_PER_KEY}."
+            )
+            kept = kept[:MAX_CUSTOM_MESSAGES_PER_KEY]
+        parsed[field_name] = tuple(kept)
+    return CustomMessages(**parsed)
+
+
+def _short_repr(value: object, limit: int = 40) -> str:
+    text = repr(value)
+    return text if len(text) <= limit else text[: limit - 3] + "..."

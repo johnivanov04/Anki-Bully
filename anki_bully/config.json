@@ -3,5 +3,20 @@
     "inactivity_threshold_seconds": 60,
     "adaptive_inactivity": true,
     "focus_loss_detection": true,
-    "focus_loss_grace_seconds": 5
+    "focus_loss_grace_seconds": 5,
+    "interventions_enabled": true,
+    "personality": "friendly",
+    "intervention_cooldown_seconds": 30,
+    "escalation": false,
+    "persistent_reminders": false,
+    "reminder_interval_seconds": 30,
+    "visual_notifications": true,
+    "system_notifications": false,
+    "voice_interventions": false,
+    "voice_volume": 0.8,
+    "custom_messages": {
+        "inactivity": [],
+        "focus_loss": [],
+        "any": []
+    }
 }

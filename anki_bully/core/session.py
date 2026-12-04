@@ -21,7 +21,9 @@ Within a session the tracker:
   playback, and gaps where Anki didn't run our timer (progress dialogs, a busy
   UI thread);
 - submits each finished question/answer phase to the adaptive model, flagged
-  with anything that might have contaminated it.
+  with anything that might have contaminated it;
+- suspends detection during an intentional break (:mod:`.breaks`) and starts
+  over with fresh timers when the break ends.
 
 Privacy: card IDs are only compared in memory to recognise duplicate or
 repeated events. They never appear in any returned value, so they can't
@@ -42,7 +44,7 @@ from .adaptive import (
     ThresholdSource,
 )
 from .common import TIMED_PHASES, Clock, ReviewPhase
-from .distraction import DistractionEvent, DistractionKind, IncidentTracker
+from .distraction import DistractionEvent, DistractionKind, DistractionState, IncidentTracker
 from .focus import FocusLossDetector
 
 __all__ = [
@@ -110,6 +112,10 @@ class _ActiveSession:
     last_poll_at: float = 0.0
     focus_changed_since_poll: bool = False
     inactivity_reported: bool = False
+    focus_episode_reported: bool = False
+    """A focus-loss signal was emitted for the current absence."""
+    external_kinds: set[DistractionKind] = field(default_factory=set)
+    """Kinds reported through record_distraction() during the open incident."""
     # Card being reviewed (Phase 1 timing).
     card_id: int | None = None
     card_shown_at: float = 0.0
@@ -123,6 +129,7 @@ class _ActiveSession:
     phase_interrupted: bool = False
     phase_focus_event: bool = False
     phase_inactivity: bool = False
+    phase_on_break: bool = False
     # Legitimate pause (Anki dialog or audio) in progress.
     paused_since: float | None = None
     pause_contaminates: bool = False
@@ -165,10 +172,20 @@ class ReviewSessionTracker:
         self._report_focus_loss = report_focus_loss
         self._max_poll_gap = max_poll_gap_seconds
         self._session: _ActiveSession | None = None
+        self._suspended = False
         self._next_session_id = first_session_id
         self._last_observation: ObservationResult | None = None
 
     # -- Read-only state ----------------------------------------------------
+
+    @property
+    def clock(self) -> Clock:
+        return self._clock
+
+    @property
+    def detection_suspended(self) -> bool:
+        """An intentional break is in progress (see :meth:`suspend_detection`)."""
+        return self._suspended
 
     @property
     def inactivity_threshold_seconds(self) -> float:
@@ -254,6 +271,7 @@ class ReviewSessionTracker:
             last_activity_at=now,
             last_poll_at=now,
             phase_started_at=now,
+            phase_on_break=self._suspended,
         )
         self._next_session_id += 1
         return self._session.session_id
@@ -355,20 +373,34 @@ class ReviewSessionTracker:
     def app_deactivated(self) -> None:
         """Anki is no longer the active application (another app took focus)."""
         s = self._session
-        if s is None:
+        if s is None or self._suspended:
             return
         s.focus.lost(self._clock())
         s.focus_changed_since_poll = True
 
     def app_activated(self) -> float | None:
-        """Anki is active again. Returns seconds away, or ``None`` if it wasn't away."""
+        """Anki is active again. Returns seconds away, or ``None`` if it wasn't away.
+
+        Returning from a *reported* absence resolves that distraction: the
+        focus-loss episode ends, the incident closes and a new idle period
+        starts now. Leaving again is therefore a new incident (after the grace
+        period), even if no card was graded in between, and coming back is
+        never immediately punished as inactivity. A return before the grace
+        period changes nothing.
+        """
         s = self._session
-        if s is None or s.focus.away_since is None:
+        if s is None or self._suspended or s.focus.away_since is None:
             return None
         now = self._clock()
         s.phase_away_seconds += now - max(s.focus.away_since, s.phase_started_at)
         s.focus_changed_since_poll = True
-        return s.focus.regained(now)
+        away = s.focus.regained(now)
+        if s.focus_episode_reported:
+            s.focus_episode_reported = False
+            s.last_activity_at = now
+            s.inactivity_reported = False
+            self._close_incident(s)
+        return away
 
     # -- Periodic checks ------------------------------------------------------
 
@@ -386,6 +418,10 @@ class ReviewSessionTracker:
         if s is None:
             return []
         now = self._clock()
+        if self._suspended:
+            s.last_poll_at = now
+            s.focus_changed_since_poll = False
+            return []
         self._absorb_poll_gap(s, now)
         self._update_pause(
             s, now, paused=in_anki_dialog or audio_playing, contaminating=in_anki_dialog
@@ -404,7 +440,7 @@ class ReviewSessionTracker:
         count as idle.
         """
         s = self._session
-        if s is None or s.inactivity_reported or s.paused_since is not None:
+        if s is None or self._suspended or s.inactivity_reported or s.paused_since is not None:
             return None
         now = self._clock()
         idle = now - s.last_activity_at
@@ -420,7 +456,7 @@ class ReviewSessionTracker:
     def check_focus_loss(self) -> DistractionEvent | None:
         """Report a focus loss once per absence that reaches the grace period."""
         s = self._session
-        if s is None:
+        if s is None or self._suspended:
             return None
         now = self._clock()
         away = s.focus.check(now)
@@ -429,6 +465,7 @@ class ReviewSessionTracker:
         s.phase_focus_event = True
         if not self._report_focus_loss:
             return None
+        s.focus_episode_reported = True
         return self._signal(
             s, DistractionKind.FOCUS_LOSS, now, away, self._focus_grace, ThresholdSource.FIXED
         )
@@ -442,14 +479,84 @@ class ReviewSessionTracker:
     ) -> DistractionEvent | None:
         """Report a distraction detected elsewhere (e.g. a future companion app).
 
-        It joins the open incident if there is one. Returns ``None`` outside a session.
+        It joins the open incident if there is one. Returns ``None`` outside a
+        session and during a break.
         """
         s = self._session
-        if s is None:
+        if s is None or self._suspended:
             return None
-        return self._signal(
+        event = self._signal(
             s, kind, self._clock(), elapsed_seconds, threshold_seconds, threshold_source
         )
+        s.external_kinds.add(kind)  # active until the incident closes
+        return event
+
+    def distraction_state(self) -> DistractionState | None:
+        """Detector episodes in progress right now, or ``None`` outside a session or on a break.
+
+        A focus-loss episode is active from its report until Anki is active
+        again. An inactivity episode is active from its report until review
+        activity, except while a legitimate pause (Anki dialog, card audio) is
+        in progress. Externally recorded kinds stay active until the incident
+        closes.
+        """
+        s = self._session
+        if s is None or self._suspended:
+            return None
+        active: list[DistractionKind] = []
+        if s.focus_episode_reported and s.focus.is_away:
+            active.append(DistractionKind.FOCUS_LOSS)
+        if s.inactivity_reported and s.paused_since is None:
+            active.append(DistractionKind.INACTIVITY)
+        active.extend(sorted(s.external_kinds - set(active)))
+        incident = s.incidents.open_incident
+        return DistractionState(s.session_id, incident, tuple(active) if incident else ())
+
+    # -- Intentional breaks ---------------------------------------------------
+
+    def suspend_detection(self) -> None:
+        """Start an intentional break: detect nothing until :meth:`resume_detection`.
+
+        Applies to the current session and to any session started before the
+        break ends. Review events are still followed (card timing, review
+        counts), but every phase that overlaps the break is excluded from
+        adaptive learning, and an open incident is closed.
+        """
+        if self._suspended:
+            return
+        self._suspended = True
+        s = self._session
+        if s is not None:
+            s.phase_on_break = True
+            self._close_incident(s)
+
+    def resume_detection(self, *, app_active: bool) -> None:
+        """End an intentional break and start detection over from now.
+
+        Idle time and time away accumulated during the break are discarded,
+        so the user gets a full threshold (and, if Anki isn't the active
+        application, a full grace period) before anything is reported. The
+        phase in progress stays excluded from learning because it overlapped
+        the break.
+        """
+        if not self._suspended:
+            return
+        self._suspended = False
+        s = self._session
+        if s is None:
+            return
+        now = self._clock()
+        s.last_activity_at = now
+        s.inactivity_reported = False
+        s.paused_since = None
+        s.pause_contaminates = False
+        self._close_incident(s)
+        s.focus = FocusLossDetector(self._focus_grace)
+        s.focus_episode_reported = False
+        if not app_active:
+            s.focus.lost(now)
+        s.last_poll_at = now
+        s.focus_changed_since_poll = True
 
     # -- Internals ----------------------------------------------------------
 
@@ -489,6 +596,7 @@ class ReviewSessionTracker:
         s.phase_away_seconds = 0.0
         s.phase_focus_event = False
         s.phase_inactivity = False
+        s.phase_on_break = self._suspended
         s.phase_interrupted = s.paused_since is not None and s.pause_contaminates
         if s.paused_since is not None:
             s.paused_since = now  # pause time so far belonged to the previous phase
@@ -510,6 +618,7 @@ class ReviewSessionTracker:
                 focus_lost=s.phase_focus_event or away >= self._focus_grace,
                 interrupted=s.phase_interrupted,
                 inactivity_detected=s.phase_inactivity,
+                on_break=s.phase_on_break,
             )
         )
         self._last_observation = result
@@ -518,15 +627,20 @@ class ReviewSessionTracker:
         else:
             s.observations_excluded += 1
 
-    @staticmethod
-    def _record_activity(s: _ActiveSession, now: float) -> None:
+    @classmethod
+    def _record_activity(cls, s: _ActiveSession, now: float) -> None:
         s.last_activity_at = now
         if s.paused_since is not None:
             s.phase_paused_seconds += now - s.paused_since
             s.paused_since = now
         s.inactivity_reported = False
         if not s.focus.is_away:
-            s.incidents.close()
+            cls._close_incident(s)
+
+    @staticmethod
+    def _close_incident(s: _ActiveSession) -> None:
+        s.incidents.close()
+        s.external_kinds.clear()
 
     @staticmethod
     def _update_pause(s: _ActiveSession, now: float, *, paused: bool, contaminating: bool) -> None:
