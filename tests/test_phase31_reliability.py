@@ -343,9 +343,12 @@ def test_speech_is_cancelled_by_break_and_session_end(monkeypatch: pytest.Monkey
 # -- 5. Configuration state preservation ---------------------------------------------------
 
 
+@pytest.mark.parametrize("change_tracking", [False, True])
 def test_config_save_during_cooldown_keeps_cooldown_and_escalation(
-    monkeypatch: pytest.MonkeyPatch, log: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, log: pytest.LogCaptureFixture, change_tracking: bool
 ) -> None:
+    """Phase 3.1 carry-over, and since Phase 4 an in-place apply when tracking settings
+    don't change (no session restart at all)."""
     anki = start(monkeypatch, **BASE, escalation=True, inactivity_threshold_seconds=60)
     review(anki)
     away_for(anki, 6)  # incident 1 → intervention at t=5
@@ -355,7 +358,7 @@ def test_config_save_during_cooldown_keeps_cooldown_and_escalation(
         MODULE,
         {
             "enabled": True,
-            "inactivity_threshold_seconds": 60,
+            "inactivity_threshold_seconds": 61 if change_tracking else 60,
             **BASE,
             "personality": "strict",
             "escalation": True,
@@ -363,15 +366,21 @@ def test_config_save_during_cooldown_keeps_cooldown_and_escalation(
             "voice_volume": 0.3,
         },
     )
-    assert "Review session 1 ended (reconfigured)" in log.text
+    restarted = "Review session 1 ended (reconfigured)" in log.text
+    assert restarted is change_tracking
+    assert ("applied without restarting the review session" in log.text) is not change_tracking
     assert len(interventions(log)) == 1, "saving the config delivers nothing"
     anki.switch_away()
-    anki.wait(5)  # t=15: new session's incident 1 waits for the *preserved* cooldown
+    anki.wait(5)  # t=15: the next incident waits for the *preserved* cooldown
     assert "waits for the cooldown (10.0 s left)" in log.text
     anki.wait(10)  # t=25: 20 s (new duration) after the t=5 intervention
     texts = interventions(log)
     assert len(texts) == 2
     assert "(focus_loss, strict, escalation level 2, after cooldown; 2 this session)" in texts[1]
+    session = 2 if change_tracking else 1
+    assert f"in review session {session} " in texts[1]
+    anki.speech.finish()
+    anki.wait(1)
     assert anki.speech.volume == 0.3
 
 

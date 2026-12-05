@@ -157,12 +157,23 @@ def test_interventions_disabled_is_detection_only(
     assert anki.bully_menu.title == "Anki Bully", "breaks still available"
 
 
-def test_master_switch_off_installs_no_menu(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_master_switch_off_keeps_only_settings_and_enable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Phase 4: the menu stays so the add-on can be switched back on."""
     anki = start(monkeypatch, enabled=False)
     review(anki)
     anki.wait(60)
-    assert anki.mw.form.menuTools.actions == []
     assert anki.tooltips == []
+    assert anki.timers.timers == []
+    menu = anki.bully_menu
+    menu.open()
+    assert not menu.action("Enabled").checked
+    assert menu.action("Anki Bully is turned off").text() == "Anki Bully is turned off"
+    for minutes in (1, 5, 10):
+        assert not menu.action(f"Take a {minutes}-minute break").enabled
+    assert not menu.action("End break").enabled
+    assert menu.action("Settings").enabled
 
 
 def test_tooltip_failure_does_not_break_reviewing(
@@ -221,12 +232,16 @@ def test_menu_has_break_items_and_is_installed_once(monkeypatch: pytest.MonkeyPa
         anki.mw.addonManager.save_config_in_editor(MODULE, {"enabled": True})
     menu = anki.bully_menu
     assert [a.text() for a in menu.actions] == [
+        "Settings…",
+        "Enabled",
+        "No break in progress",
         "Take a 1-minute break",
         "Take a 5-minute break",
         "Take a 10-minute break",
         "End break now",
     ]
     assert not menu.action("End break").enabled
+    assert not menu.action("No break").enabled, "status line is informational"
     addon.teardown()
     assert anki.mw.form.menuTools.actions == []
     assert menu.deleted
@@ -248,7 +263,7 @@ def test_break_suspends_detection_and_resumes_on_expiry(
     menu.open()
     end = menu.action("End break")
     assert end.enabled
-    assert end.text() == "End break now (2:00 left)"
+    assert menu.action("On a break").text() == "On a break: 2:00 left"
     anki.wait(120)
     assert "Distraction incident" not in log.text
     assert "Break over (time is up)" in log.text
@@ -392,7 +407,7 @@ def test_voice_speaks_at_the_configured_volume(
     assert speech.volume == 0.25
     assert len(speech.spoken) == 1
     assert speech.spoken[0] in anki.tooltips[0].html.replace("&#x27;", "'")
-    assert "Speech engine ready (fake, volume 25%)." in log.text
+    assert "Speech engine ready (fake)." in log.text
 
 
 def test_voice_never_overlaps_and_stops_at_session_end(
@@ -441,7 +456,7 @@ def test_unavailable_speech_is_graceful(
     review(anki)
     anki.wait(10)
     assert len(anki.tooltips) == 1
-    assert log.text.count("Voice interventions unavailable") == 1
+    assert log.text.count("Voice unavailable") == 1
     assert "voice unavailable" in log.text
 
 

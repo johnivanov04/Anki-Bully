@@ -9,7 +9,10 @@ that nudges users back to focus during reviews. Future companion mobile apps
 will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
-Current phase: **Phase 3.1, intervention reliability (done).** The add-on
+Current version: **0.2.0, desktop MVP** (Phases 0–4.1; see `CHANGELOG.md`).
+Current phase: **Phase 4, settings interface (done; 4.1 layout polish done).** A native Qt
+settings window (Tools → Anki Bully → Settings…, Add-ons → Config) edits the
+same validated config. Built on **Phase 3.1, intervention reliability.** The add-on
 detects inactivity (adaptive per-phase thresholds) and application focus
 loss, groups them into incidents, and intervenes with personality messages
 through an in-app notice, optional OS notifications and optional local
@@ -17,7 +20,7 @@ speech. The intervention engine is level-triggered (re-evaluated every tick
 against the current distraction state), with a global cooldown, cooldown
 recovery, optional persistent reminders and optional escalation. Break mode
 lives in Tools → Anki Bully. Do not implement later-phase features unless explicitly
-asked: a settings dialog (Phase 4), persistent history or analytics (5),
+asked: persistent history or analytics (Phase 5),
 mobile communication and apps (6-8). See `docs/ROADMAP.md` (ten phases).
 
 ## Commands
@@ -32,6 +35,10 @@ ruff format .                        # format (CI runs --check)
 mypy                                 # strict type check (anki_bully + tests)
 pytest                               # tests; no Anki install required
 ```
+
+The Qt settings-dialog tests (`tests/test_settings_dialog_qt.py`) skip
+without `aqt`. To run them, use an environment with `--group anki` installed
+and `QT_QPA_PLATFORM=offscreen pytest` (CI does this in its `anki-api` job).
 
 Run all four before reporting work as done.
 
@@ -89,8 +96,32 @@ Run all four before reporting work as done.
   phases overlapping a break are `excluded_break`. Break state lives in
   memory in `integration/addon.py`, survives reconfiguration, and is
   cancelled on profile close and when disabled.
+- Settings UI: `core/settings.py` holds the model (draft, validation,
+  serialization via `config_to_raw`, unknown-key preservation, conflict
+  detection, message previews, personality and privacy text);
+  `integration/settings_dialog.py` only binds native widgets to it. Never
+  duplicate the message library or config ranges in the UI (use
+  `NUMBER_RANGES`). Never set colors or style sheets in the dialog (a test
+  enforces it), so Anki's light/dark palette applies. The dialog uses
+  composition (holds a `QDialog`), not subclassing, to keep strict mypy
+  clean with and without `aqt`. Keep visible descriptions to one short line
+  (`_note`); put details in `_tip`, which sets both the tooltip and the
+  accessible description. Use `_section` headings, not group boxes, and keep
+  `fit_size` so the window fits small screens. Keep the tab widget out of
+  document mode (it hides the selected tab on macOS).
+- Saving settings goes through `addon.apply_config()`: unchanged → no-op;
+  only non-tracking settings → `controller.replace_interventions()` (no
+  session restart); `TRACKING_FIELDS` changed → reinstall with Phase 3.1
+  carry-over. Keep `TRACKING_FIELDS` accurate when adding settings.
+- Previews (`integration/previews.py`) go straight to the shared delivery
+  channels, never through the engine or tracker. The speech engine and tray
+  icon are shared, owned by `addon.py`, and released only in `teardown()`.
+- Headless real-Anki runs must use `tools/headless/isolation.py`
+  (`isolate_or_exit`) before `aqt.run()`; never launch Anki in a way that
+  could message the user's running instance or use their data folder.
 - Speech must never overlap: `QtSpeaker` stays busy until Qt reports
-  completion or a conservative length estimate runs out.
+  completion or a conservative length estimate runs out, and explicitly
+  stops an utterance whose end was never confirmed before the next.
 - Speech and OS notifications are local only. Never run a shell or
   subprocess with message text.
 - Prefer polling public state (`applicationState()`, `activeWindow()`,
@@ -99,7 +130,7 @@ Run all four before reporting work as done.
   (`FakeAnki.wait`, `Harness.idle`). A clock jump without ticks simulates a
   busy Anki (poll gap).
 - Keep the version in sync across `pyproject.toml`, `anki_bully/__init__.py`
-  and `manifest.json` (tested).
+  and `manifest.json` (tested), and record changes in `CHANGELOG.md`.
 
 ## Privacy rules (non-negotiable)
 

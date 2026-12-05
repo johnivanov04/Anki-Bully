@@ -37,7 +37,40 @@ pytest                  # test suite; does not need Anki
 ```
 
 CI (`.github/workflows/ci.yml`) runs the same checks on Python 3.12 and 3.13.
-A second job installs `aqt` and runs mypy against Anki's real API.
+A second job installs `aqt` and runs mypy and pytest against Anki's real API,
+including the Qt settings-window tests.
+
+The settings-window tests (`tests/test_settings_dialog_qt.py`) need real Qt,
+so they skip in the plain dev environment. To run them, install the `anki`
+group (or use any venv with `aqt`):
+
+```bash
+QT_QPA_PLATFORM=offscreen pytest tests/test_settings_dialog_qt.py
+```
+
+## Headless runs in a real Anki (safely isolated)
+
+`tools/headless/run_phase4.py` starts a real Anki, offscreen, against a
+throwaway folder, and drives the settings window, menu, previews and saving.
+Before Anki starts, it calls `tools/headless/isolation.py`, which:
+- refuses folders inside your real Anki data folder, or folders it didn't
+  create
+- gives the test Anki a random instance key
+- disables Anki's "message the running instance" call
+
+Without that last step, a second Anki raises or sends files to your open
+Anki. Anki 25.07 ignores the environment variable meant to prevent it, which
+is how an earlier test raised a user's window. If isolation can't be
+guaranteed, the driver refuses to start Anki.
+
+```bash
+QT_QPA_PLATFORM=offscreen uv run -p 3.13 --no-project python \
+  tools/headless/run_phase4.py /Applications/Anki.app/Contents/Resources/app_packages \
+  /tmp/anki-bully-phase4
+```
+
+Headless runs check behavior, not appearance or sound. Offscreen Qt has no
+system tray, and the driver keeps speech at volume 0.
 
 ## Loading the add-on into Anki (macOS)
 
@@ -54,7 +87,8 @@ directly.
      "$HOME/Library/Application Support/Anki2/addons21/anki_bully"
    ```
 
-3. Start Anki. **Tools → Add-ons** should list **Anki Bully**.
+3. Start Anki. **Tools → Add-ons** should list **Anki Bully**, and **Tools**
+   should have an **Anki Bully** submenu with **Settings…**.
 4. Check the log. It should contain `Interventions active (personality=friendly, ...)`,
    `Review session tracking active (...)` and `Anki Bully loaded (enabled=True).`
    **Tools** should have an **Anki Bully** submenu.
@@ -102,7 +136,8 @@ debug logging in Anki's debug console (Cmd+Shift+; on macOS):
 mw.addonManager.toggle_debug_logging("anki_bully", True)
 ```
 
-Then set the config (**Tools → Add-ons → Anki Bully → Config**) to:
+Then set the config. The quickest way is **Shift**-click **Config** in Tools →
+Add-ons (Anki's JSON editor); plain **Config** opens the settings window. Use:
 
 ```json
 {"enabled": true, "inactivity_threshold_seconds": 10, "adaptive_inactivity": true,
@@ -222,6 +257,38 @@ to hear it.
 | 49 | Trigger a notice, then within 30 s change `personality` and save the config while reviewing. Then switch away. | No message on saving. The next message waits out the **original** cooldown, uses the new personality, and with `"escalation": true` continues the count (log: `N this session`). |
 | 50 | **File → Switch Profile** and reopen during a cooldown | The next distraction gets a message immediately; the cooldown and counts were reset. |
 
+### Phase 4: settings window
+
+Click **Restore Defaults** and **Save** first, or start from your usual
+settings. Rows 51–56 check how the window looks, rows 61–62 what you hear,
+and the rest behavior that headless tests also cover.
+
+| # | Do this | Expect |
+|---|---|---|
+| 51 | **Tools → Anki Bully → Settings…** | One window titled "Anki Bully Settings", with Personality / Detection / Alerts / Privacy tabs and "Enable Anki Bully" at the top. Choosing Settings again brings the same window forward, and never opens a second. |
+| 52 | Switch Anki to dark mode (Preferences → Appearance), then reopen the window | It matches Anki's theme in both modes: readable text, no white boxes, no fixed colors. |
+| 53 | Resize the window small and large; use **Tab**, the arrow keys and **Alt/⌥**+underlined letters | Tabs scroll rather than clip. Every control is reachable from the keyboard, and **Enter** saves. |
+| 54 | Personality tab: pick each personality and use **Show more**; switch between Inactivity and Switching away | The examples change to that personality's messages. Ruthless shows "Warning: Contains profanity…". Friendly is selected by default. |
+| 55 | Add two messages under **Inactivity**, edit one, remove the other. Add a 250-character message and Save. | Editing works inline. Saving is refused with "message N is longer than 200 characters" (your text isn't quoted); fix it, then Save. |
+| 56 | Pick **Custom** with only an inactivity message | The examples show your line for Inactivity (marked "(yours)") and Friendly lines for Switching away. |
+| 57 | Detection tab: change the threshold to 3600 and the grace period to 300 | The full ranges are accepted; the grace box greys out when focus-loss detection is off. |
+| 58 | During a review, change only the personality and **Save** | The log says `applied without restarting the review session`. The review continues with the same session number. |
+| 59 | During a review, change the threshold and **Save** | The log shows `Review session N ended (reconfigured)`, then session N+1 starts. The cooldown and escalation carry over. |
+| 60 | Change something, then **Cancel** (or Esc). Then **Restore Defaults** and Cancel. | Nothing is saved either time. Restore Defaults only takes effect after Save. |
+| 61 | Alerts tab: **Test voice** at 30% and at 80% | You hear a sample at those volumes, even with voice turned off. A second click while it's speaking says "Already speaking". Closing the window stops it. |
+| 62 | **Test notification** | An in-app notice appears over the settings window, plus a macOS notification. The status line says what happened. |
+| 63 | Get a live intervention, then open the settings and test | The cooldown isn't reset (next message timing unchanged). The session summary's distraction count is unchanged. |
+| 64 | With the window open, **Shift**-click **Config** in Tools → Add-ons, change a value in the JSON and save it | The JSON editor opens (not the window). After saving, the settings window shows "changed elsewhere" with **Reload**. Saving from the window without reloading asks Save mine / Reload / Cancel. |
+| 65 | Plain **Config** in Tools → Add-ons | Opens the settings window. |
+| 66 | **Tools → Anki Bully → Enabled** off, then review | Nothing is tracked. The menu says "Anki Bully is turned off" and the break items are greyed. Turning it back on resumes tracking immediately. |
+| 67 | Start a 5-minute break, reopen the menu after a while | The status line counts down ("On a break: 3:42 left"); End break works. |
+| 68 | Add `"future_key": 1` in the JSON editor, then save from the settings window | `future_key` is still there afterwards. |
+| 69 | Open the window on a laptop screen (or with a large display zoom) | It opens fully on screen (no more than ~90% wide, 85% tall). At the default size every tab fits without scrolling. |
+| 70 | Shrink the window to its minimum | Each long tab shows a **More below ↓** button at the bottom; clicking it scrolls down, and it disappears at the end. Nothing scrolls sideways. |
+| 71 | Look at each tab in light and dark mode | Section headings are bold, descriptions slightly smaller, and both are readable. Spin boxes are aligned and don't stretch. The Volume and "every" labels grey out with their controls. |
+| 72 | Hover over "Learn my pace automatically", the cooldown and the OS notifications option | Tooltips give the details (the adaptive algorithm, cooldown recovery, "Experimental"). With VoiceOver on, the same text is read as the control's description. |
+| 73 | Look at the tab bar in light and dark mode, with the window active and inactive | The selected tab is clearly distinguishable (macOS: the highlighted segment). There's a small gap between "Enable Anki Bully" and the tabs. |
+
 Also check that no line contains card text, deck names, card IDs, message
 text or the names of other applications.
 
@@ -240,4 +307,4 @@ zip -r ../anki_bully.ankiaddon . -x '__pycache__/*' '*/__pycache__/*' 'meta.json
 
 The version appears in `pyproject.toml`, `anki_bully/__init__.py`
 (`__version__`) and `anki_bully/manifest.json` (`human_version`). A test fails
-if they disagree.
+if they disagree. Record each version's changes in `CHANGELOG.md`.

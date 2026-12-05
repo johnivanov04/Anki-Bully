@@ -21,6 +21,7 @@ can be inspected and their failure modes switched on.
 
 from __future__ import annotations
 
+import copy
 import logging
 import sys
 import types
@@ -30,6 +31,9 @@ from enum import Enum
 from typing import Any
 
 import pytest
+
+SHIFT = 0x02000000
+"""``Qt.KeyboardModifier.ShiftModifier``."""
 
 
 class FakeClock:
@@ -179,7 +183,21 @@ class FakeAction:
         self._text = text
         self.menu = menu
         self.enabled = True
+        self.checkable = False
+        self.checked = False
         self.triggered = FakeSignal()
+
+    def setCheckable(self, checkable: bool) -> None:  # noqa: N802 (Qt API name)
+        self.checkable = checkable
+
+    def setChecked(self, checked: bool) -> None:  # noqa: N802 (Qt API name)
+        self.checked = checked
+
+    def isChecked(self) -> bool:  # noqa: N802 (Qt API name)
+        return self.checked
+
+    def isEnabled(self) -> bool:  # noqa: N802 (Qt API name)
+        return self.enabled
 
     def text(self) -> str:
         return self._text
@@ -191,9 +209,11 @@ class FakeAction:
         self.enabled = enabled
 
     def trigger(self) -> None:
-        """What a click does: ``triggered(checked=False)``."""
+        """What a click does: toggles a checkable item, then ``triggered(checked)``."""
         assert self.enabled, "disabled menu items can't be clicked"
-        self.triggered.emit(False)
+        if self.checkable:
+            self.checked = not self.checked
+        self.triggered.emit(self.checked)
 
 
 class FakeMenu:
@@ -374,6 +394,8 @@ class FakeAddonManager:
         self.config = config
         self.requested_modules: list[str] = []
         self.config_updated_actions: dict[str, Callable[[Any], None]] = {}
+        self.config_actions: dict[str, Callable[[], bool | None]] = {}
+        self.writes: list[dict[str, Any]] = []
 
     def getConfig(self, module: str) -> dict[str, Any] | None:  # noqa: N802 (Anki API name)
         self.requested_modules.append(module)
@@ -387,10 +409,24 @@ class FakeAddonManager:
     ) -> None:
         self.config_updated_actions[module] = fn
 
+    def setConfigAction(  # noqa: N802 (Anki API name)
+        self, module: str, fn: Callable[[], bool | None]
+    ) -> None:
+        self.config_actions[module] = fn
+
+    def writeConfig(self, module: str, conf: dict[str, Any]) -> None:  # noqa: N802 (Anki API name)
+        self.writes.append(copy.deepcopy(conf))
+        self.config = copy.deepcopy(conf)
+
     def save_config_in_editor(self, module: str, config: dict[str, Any]) -> None:
-        """What Anki does when the user saves the add-on's config dialog."""
-        self.config = config
+        """What Anki does when the user saves the add-on's JSON config editor."""
+        self.writeConfig(module, config)
         self.config_updated_actions[module](config)
+
+    def click_config_button(self, module: str) -> bool:
+        """Add-ons → Config. Returns ``True`` if Anki would open its JSON editor."""
+        action = self.config_actions.get(module)
+        return action is None or action() is False
 
 
 class FakeProgress:
@@ -447,9 +483,14 @@ class FakeAnki:
         fake_utils = types.ModuleType("aqt.utils")
         fake_aqt.gui_hooks = self.hooks  # type: ignore[attr-defined]
         fake_qt.Qt = types.SimpleNamespace(  # type: ignore[attr-defined]
-            ApplicationState=FakeApplicationState
+            ApplicationState=FakeApplicationState,
+            KeyboardModifier=types.SimpleNamespace(ShiftModifier=SHIFT),
         )
         fake_qt.QMenu = FakeMenu  # type: ignore[attr-defined]
+        self.modifiers = 0
+        fake_qt.QApplication = types.SimpleNamespace(  # type: ignore[attr-defined]
+            keyboardModifiers=lambda: self.modifiers
+        )
         fake_qt.QSystemTrayIcon = FakeTrayIcon  # type: ignore[attr-defined]
         fake_sound.av_player = self.av_player  # type: ignore[attr-defined]
         fake_utils.tooltip = self._tooltip  # type: ignore[attr-defined]

@@ -1,6 +1,6 @@
 [project]
 name = "anki-bully"
-version = "0.1.0"
+version = "0.2.0"
 description = "Privacy-first Anki add-on that keeps you focused during reviews with humorous accountability."
 readme = "README.md"
 license = "MIT"

@@ -4,20 +4,25 @@ An open-source, privacy-first [Anki](https://apps.ankiweb.net/) add-on that keep
 you focused during flashcard reviews through humorous accountability: it
 notices when you drift off mid-session and (lovingly) calls you out.
 
-> **Status: Phase 3.1 (intervention reliability).** During reviews the add-on
-> detects two things:
+> **Status: v0.2.0, desktop MVP (Phases 0–4.1 of the [roadmap](docs/ROADMAP.md);
+> not yet published on AnkiWeb).** Set everything up in
+> **Tools → Anki Bully → Settings…**, with no JSON editing needed. See the
+> [changelog](CHANGELOG.md).
+>
+> During reviews the add-on detects two things:
 > - **inactivity**, against thresholds learned from your own question and
 >   answer times (robust median/MAD statistics)
 > - **switching away from Anki** to another app, after a 5 s grace period
 >
 > Anki's own dialogs, card audio and progress dialogs don't count. Each
-> distraction gets a message (at most one every 30 s; one that starts during
-> that cooldown is delivered when it ends, if you're still distracted), with
-> optional repeating reminders, in the personality you choose: **Friendly** (default), **Strict**, **Ruthless** (opt-in,
-> profanity) or your own **custom** lines. Messages appear as a small notice
-> over Anki that never takes keyboard focus. Spoken messages (offline
-> text-to-speech) and OS notifications are optional. **Tools → Anki Bully**
-> starts a 1-, 5- or 10-minute break. See the [roadmap](docs/ROADMAP.md).
+> distraction gets a message, at most one every 30 s. One that starts during
+> that cooldown is delivered when it ends, if you're still distracted.
+> Optional reminders repeat while you stay distracted. Messages come in the
+> personality you choose, previewed in the settings: **Friendly** (default),
+> **Strict**, **Ruthless** (opt-in, profanity) or your own **custom** lines.
+> They appear as a small notice over Anki that never takes keyboard focus.
+> Spoken messages (offline text-to-speech) and OS notifications are
+> optional. The same menu starts a 1-, 5- or 10-minute break.
 
 ## Privacy in one paragraph
 
@@ -29,15 +34,37 @@ statistics stay in memory, and speech is synthesized locally by your
 operating system. Your custom messages are never logged. Full details:
 [docs/PRIVACY.md](docs/PRIVACY.md).
 
-## Compatibility
+## Platform support
 
-| | |
+| | Status |
 |---|---|
-| Anki | 25.07 or newer (`min_point_version` 250700). Type-checked against `aqt` **25.7.5** and **26.9.4**; tested end-to-end (headless) on the installed **26.9.4** macOS build and on `aqt` 25.7.5. |
-| Qt | PyQt6 via `aqt.qt` (plus `PyQt6.QtTextToSpeech`, bundled with Anki, for optional speech) |
-| Notifications | In-app notices: all platforms (Anki's own tooltip). OS notifications: **verified on macOS** (manual testing, Anki 26.9.4); Windows and Linux not verified. |
-| Speech | Qt text-to-speech with the platform's local engine. **Verified on macOS** (manual testing, including while another app is in front); Windows and Linux not verified. |
-| Python | Anki bundles 3.13; local development uses 3.12 |
+| Anki | 25.07 or newer (`min_point_version` 250700). |
+| macOS | **Verified** by hand on Anki 26.9.4: distraction detection, in-app notices, OS notifications, speech (also with another app in front), the Ruthless personality, and the settings window (every tab fits at the default size). Other checks in the [manual checklist](docs/DEVELOPMENT.md#manual-verification) are covered by automated tests, not yet by hand. |
+| Windows, Linux | **Not verified.** The code uses only cross-platform Qt and Anki APIs, but notifications, speech and the settings layout haven't been tried there. |
+| Automated tests | Unit tests on Python 3.12 and 3.13. Type checks and Qt settings-window tests (offscreen) against `aqt` **25.7.5** and **26.9.4**. Isolated headless runs in a real Anki 26.9.4 (macOS build) and `aqt` 25.7.5. All run on macOS so far; the CI job for Linux hasn't run yet. |
+| Qt | PyQt6 via `aqt.qt`, plus `PyQt6.QtTextToSpeech` (bundled with Anki) for optional speech. |
+| Python | Anki bundles 3.13; local development uses 3.12. |
+
+### Known limitations
+
+- **OS notifications are experimental.** Each message is a separate
+  Notification Center entry, and an icon appears in the menu bar while
+  they're on.
+- **Learned timings start over** whenever Anki restarts or you switch
+  profiles. Saving them is planned for Phase 5.
+- **Detection checks once a second**, and a focus loss is reported after its
+  grace period (5 s by default).
+- **Leaving Anki minimized but still active** (without clicking another app)
+  isn't a focus loss; inactivity detection still applies.
+- **Any Anki window in front** (Browse, Edit, …) pauses detection, however long
+  it stays open.
+- **Anki's own short notices** (for example "Card buried") replace an
+  in-app notice from Anki Bully, and the other way round.
+- **Adaptive parameters are provisional:** they're engineering defaults, not
+  yet calibrated against real usage.
+
+Full lists: [Known limitations](docs/ARCHITECTURE.md#known-limitations-phase-2)
+in the architecture notes.
 
 ## Quick start (development)
 
@@ -57,6 +84,7 @@ Anki's add-ons folder. Step-by-step instructions are in
 ## Repository layout
 
 ```
+CHANGELOG.md           Release notes
 anki_bully/            The add-on itself (this folder is what Anki loads)
   __init__.py          Entry point; does nothing unless running inside Anki
   core/                Pure Python logic; must never import aqt/anki/Qt
@@ -68,18 +96,22 @@ anki_bully/            The add-on itself (this folder is what Anki loads)
     interventions.py   Intervention decisions: dedup, cooldown, escalation, delivery plan
     messages.py        Personalities, message library, shuffle bags
     breaks.py          Break timer
+    settings.py        Settings model: draft, validation, previews, privacy text
     common.py          Shared Clock / ReviewPhase types
   integration/         Thin Anki/Qt glue; the only place that talks to Anki
     addon.py           Setup/teardown, hook registration, live config reload
     session_controller.py  Hook/signal callbacks, poll timer, breaks, logging
     interventions.py   Executes intervention decisions (Qt-free, non-fatal)
     delivery.py        Qt channels: Anki tooltip, tray notifications, text-to-speech
-    menu.py            Tools → Anki Bully break menu
+    menu.py            Tools → Anki Bully menu (settings, on/off, breaks)
+    settings_dialog.py Native Qt settings window
+    previews.py        Test voice / test notification (isolated from reviews)
   config.json          Default configuration (shown in Anki's config editor)
   config.md            Help text for the config editor
   manifest.json        Metadata for installs outside AnkiWeb
   user_files/          Preserved by Anki across updates (unused for now)
 tests/                 pytest suite (fake clock/timers/aqt); runs without Anki
+tools/headless/        Isolated real-Anki test drivers (never touch your Anki)
 docs/                  Architecture, privacy, roadmap, development guide
 mobile/                Placeholder for future companion apps
 .github/workflows/     CI: Ruff, mypy, pytest on Python 3.12 and 3.13
@@ -90,6 +122,7 @@ mobile/                Placeholder for future companion apps
 - [Architecture](docs/ARCHITECTURE.md): module boundaries and design decisions
 - [Privacy](docs/PRIVACY.md): what we will and will never collect
 - [Roadmap](docs/ROADMAP.md): planned phases
+- [Changelog](CHANGELOG.md): what changed in each version
 - [Development](docs/DEVELOPMENT.md): setup, checks, loading into Anki, packaging
 
 ## License

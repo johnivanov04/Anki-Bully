@@ -33,7 +33,7 @@ happened at time T", to your desktop over your local network after you pair
 them explicitly. They will not send app names, URLs, notification contents or
 any other phone data.
 
-## Current status (Phase 3)
+## Current status (Phase 4)
 
 During review sessions the add-on observes the following, and nothing else:
 
@@ -75,6 +75,13 @@ What is kept, **in memory only**:
 - **OS notifications** (off by default) are handed to your operating
   system's notification service, which may keep them in its notification
   history (for example, macOS Notification Center) until you clear them.
+- **Settings window** (Tools → Anki Bully → Settings…): edits the same
+  settings Anki stores for the add-on, and nothing else. Its **Privacy** tab
+  summarizes this page, and a test checks the code against it: no network,
+  camera, microphone or screen-capture APIs, no subprocesses, and no files
+  written by the add-on itself. **Test voice** and **Test notification**
+  speak or show a sample locally. They don't count as distractions and
+  aren't recorded anywhere.
 - **Speech** (off by default) uses Qt's text-to-speech with your operating
   system's built-in, local voices. The add-on never sends text to an online
   speech service, and never passes message text to a shell or another program.

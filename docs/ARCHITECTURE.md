@@ -75,9 +75,19 @@ when the `aqt` package is installed for type hints.
 - `delivery.py`: the only Qt code for interventions. It contains the Anki
   tooltip, `TrayNotifier` (`QSystemTrayIcon`) and `QtSpeaker`
   (`QTextToSpeech`).
-- `menu.py`: **Tools → Anki Bully**, with three break lengths and "End
-  break now". The menu refreshes on `aboutToShow`, so it needs no timer.
-- `addon.py` also owns the per-profile `TimingHistory` and the `BreakTimer`.
+- `menu.py`: **Tools → Anki Bully**. It holds Settings…, an Enabled toggle,
+  a break-status line, the three break lengths and "End break now". It is
+  installed once per `setup()` and stays while the add-on is disabled, so the
+  add-on can be switched back on. It refreshes on `aboutToShow`, so it needs
+  no timer.
+- `settings_dialog.py` (Phase 4): the native Qt settings window. It's only
+  imported inside Anki and by the Qt tests.
+- `previews.py` (Phase 4): Test voice and Test notification. They are
+  Qt-free and go straight to the shared delivery channels.
+- `addon.py` also owns the shared `QtSpeaker` and `TrayNotifier` (one
+  speech engine and one tray icon, used by live interventions and previews),
+  the single settings window, and the per-profile `TimingHistory` and
+  `BreakTimer`.
   Both survive sessions and config changes, are cleared on
   `profile_will_close` and when the add-on is disabled, and are never written
   to disk. It installs the menu and builds the intervention dispatcher from
@@ -170,6 +180,8 @@ session ends, the profile closes, or the add-on is reconfigured.
   `plan_delivery` (channel choice). See below.
 - `messages.py`: personalities, the built-in library, `CustomMessages`,
   `ShuffleBag` and `MessagePicker`.
+- `settings.py` (Phase 4): `SettingsSession` (the dialog's model),
+  `MessagePreview`, and the personality and privacy text.
 - `breaks.py`: `BreakTimer`, a single deadline that takes `now` as an
   argument so one instance can outlive reconfiguration.
 - `common.py`: the shared `Clock` and `ReviewPhase` types.
@@ -456,6 +468,147 @@ lives in `addon.py`:
 | Disabling the add-on | Cancelled. |
 | Quitting Anki | Discarded (in memory only). |
 
+## Settings interface (Phase 4)
+
+```
+Tools → Anki Bully → Settings…  ─┐
+Add-ons → Config (setConfigAction)┤──▶ addon.open_settings() ──▶ one SettingsWindow (non-modal)
+                                  │        (already open → raise it)
+SettingsWindow (Qt widgets) ◀──binds──▶ SettingsSession (core: draft, validate, serialize)
+   Save ─▶ addon.save_config(raw) ─▶ mw.addonManager.writeConfig ─▶ addon.apply_config(raw)
+   Test voice / notification ─▶ PreviewService ─▶ shared QtSpeaker / TrayNotifier / tooltip
+JSON editor (Shift+Config) ─▶ setConfigUpdatedAction ─▶ addon.apply_config(raw)
+                                                      └─▶ open window: "changed elsewhere"
+```
+
+**Layout.** A master "Enable Anki Bully" switch above four tabs:
+- **Personality:** the four personalities with descriptions, and Ruthless's
+  profanity warning. Examples come from the real library: three at a time,
+  "Show more", and a switch between inactivity and switching away. Then the
+  custom message editor: a category selector (any / inactivity /
+  focus_loss) and Add / Edit / Remove with inline editing.
+- **Detection:** adaptive learning, explained including the cold start; the
+  fixed threshold; focus-loss detection; the grace period.
+- **Alerts:** interventions on/off; in-app notices; OS notifications,
+  labelled experimental and macOS-only verified; voice with a volume slider;
+  Test voice and Test notification; cooldown; persistent reminders and their
+  interval; escalation.
+- **Privacy:** the `PRIVACY_POINTS` text.
+
+Save (the default button), Cancel (also Esc and the close button) and
+Restore Defaults sit at the bottom, with a status line above them.
+
+**Model, not widgets, holds the rules.**
+- `SettingsSession` loads the dict Anki stores (defaults merged with
+  `meta.json`) through `parse_config`.
+- Edits are checked against `NUMBER_RANGES`, the same ranges the parser
+  enforces. Spin boxes use exactly those ranges, so there are no UI-only
+  limits.
+- Custom messages are checked with `custom_message_problem`, the parser's
+  own rule. Blank entries are dropped; entries that are too long, or too
+  many, block saving with a message that never quotes the text.
+- Saving serializes with `config_to_raw`. It writes exactly what
+  `config.json` and the JSON editor use, keeps keys this version doesn't
+  know, and re-parses the result as a final check.
+- Restore Defaults only changes the draft; Save is still needed. Cancel
+  discards the draft.
+
+**Conflicts.** The session keeps a snapshot of what it loaded:
+- If the stored config changes while the window is open (JSON editor, menu
+  toggle), the window shows a "changed elsewhere" banner with Reload.
+- At save time, a mismatch asks the user to choose between Save mine,
+  Reload and Cancel. Saving with nothing changed writes nothing.
+
+**Applying without disruption.** `apply_config` compares old and new:
+| What changed | Effect |
+|---|---|
+| Nothing | Logged, nothing else. No session restart, no detector reset. |
+| Only non-tracking settings (personality, messages, alerts, cooldown, reminders, escalation, volume) | A new dispatcher is swapped into the running controller. The session, its detection timers and open incident, the break, the cooldown and escalation all continue. |
+| A `TRACKING_FIELDS` setting (`enabled`, thresholds, adaptive, focus-loss detection or grace) | Tracking is reinstalled. A session in progress ends as `reconfigured`, and Phase 3.1 carry-over keeps the cooldown and escalation. The break is kept. |
+
+**Previews** go straight to the shared delivery channels and never through
+the engine or tracker, so they create no incident and don't touch the
+cooldown, escalation, adaptive history or review counts (tested during a
+live review).
+- They use the draft personality, messages and volume, and work without a
+  review session or while tracking is off.
+- They share the one speech engine with live interventions. A preview is
+  refused while anything is speaking, and live speech is skipped while a
+  preview speaks, so the two never overlap. Previews also wait while card
+  audio plays.
+- Closing the window stops a preview still speaking (tagged, so live speech
+  isn't cut), and hides a tray icon shown only for the preview.
+- Unavailable backends are reported in the window, for example "OS
+  notifications aren't available on this system".
+
+**Add-ons → Config** uses `AddonManager.setConfigAction`. It was verified
+identical in 25.7.5 and 26.9.4, and Anki documents it for add-ons that
+manage their own config. Returning `False` makes Anki open its JSON editor,
+so **Shift**+Config still reaches it. The JSON editor stays fully
+compatible: same format, and its saves are applied and noticed by an open
+window.
+
+**Layout (Phase 4.1 polish).**
+- **Sections:** bold headings (the dialog font, bolded) with tight, uniform
+  spacing, instead of macOS group boxes and their heavy padding.
+- **Descriptions:** one short line in a secondary font (92% of the dialog
+  font, same theme color). Details such as the adaptive algorithm are in
+  tooltips, which are also set as accessible descriptions so screen readers
+  get them. The exact algorithm is documented under "Adaptive inactivity
+  detection" above.
+- **Size:** the window opens at 600×580, capped at 90%×85% of the screen's
+  available area (`fit_size`), with a 420×340 minimum that also shrinks on
+  tiny screens. All four tabs fit at the default size (checked offscreen).
+- **Scrolling:** tabs scroll only vertically. Whenever content is clipped, a
+  "More below ↓" button appears at the bottom of the tab; it scrolls down a
+  page and disappears at the end. macOS overlay scroll bars are otherwise
+  invisible until you scroll.
+- **Personality tab:** the four personalities sit in a 2×2 grid (Ruthless is
+  labelled "(profanity)"), with one line describing the selected one. The
+  examples are a bullet list, and the custom-message list grows into the
+  remaining space with Add / Edit / Remove beside it. Category names show
+  message counts.
+- **Alerts tab:** a Delivery section (channels, indented volume, test
+  buttons), then a Timing section (cooldown, "Repeat … every N s" on one
+  line, escalation).
+- **Privacy tab:** a two-column list of bold point and short explanation.
+- **Spin boxes:** fixed and equally wide. Labels next to a control grey out
+  with it.
+- **Tabs:** the default (not document-mode) `QTabWidget`, so each style
+  draws its own tabs. macOS's document-mode tabs were flat and made the
+  selected tab hard to see. A small gap (`SWITCH_GAP`) separates the master
+  switch from the tab bar.
+
+**Theme and accessibility.**
+- The dialog uses native widgets and sets no colors, style sheets or
+  palettes, so Anki's light and dark palettes apply (a test enforces this;
+  verified headless in both themes).
+- Warnings use the standard warning icon and bold text.
+- Every control has a mnemonic or a labelled buddy. Save is the only
+  auto-default button, so Enter saves.
+- Tabs scroll, the window resizes, and Qt handles high-DPI scaling.
+- It's non-modal: Anki stays usable, and detection pauses while it's the
+  active window, as for any Anki dialog. It's built by composition (it holds
+  a `QDialog`), which keeps strict mypy clean with and without `aqt`.
+
+**Speech completion (Phase 4).** When an utterance's estimate runs out
+without Qt confirming its end, `QtSpeaker` now calls `stop()` before
+starting the next one, instead of assuming it finished. An engine that keeps
+claiming "Speaking" 15 s past the estimate is treated as stuck and stopped
+the same way. Overlap therefore never depends on the estimate being right.
+
+**Headless test isolation (Phase 4).** `tools/headless/isolation.py` must run
+before a test driver starts Anki. It:
+- refuses base folders inside real Anki data folders, or folders it didn't
+  create
+- sets a random single-instance key, both in `ANKI_SINGLE_INSTANCE_KEY` and
+  on `AnkiApp.KEY` (25.07 reads only the class attribute)
+- replaces `AnkiApp.sendMsg` with a no-op, so the test Anki can never message
+  another instance, on any version
+- refuses to run if those internals aren't found
+
+`tools/headless/run_phase4.py` drives the settings UI this way.
+
 ## Key decisions
 
 | Decision | Rationale |
@@ -476,6 +629,10 @@ lives in `addon.py`:
 | Level-triggered interventions, evaluated every tick against the current state (3.1) | Cooldown recovery and reminders fall out of one rule, and nothing stale can ever be delivered, because there is no queue to go stale. Replaced Phase 3's "act on `new_incident` and drop it during the cooldown", which let a continuing distraction escape forever. |
 | A reported absence ends its incident on return, and the idle clock restarts (3.1) | Re-arms focus-loss detection without grading, and keeps Phase 2's dedup within one absence. Restarting idle avoids punishing the return itself and avoids inactivity episodes with no incident. |
 | `InterventionMemory` with session carry-over on config save (3.1) | Saving the config mid-review no longer resets the cooldown (a quick double message) or escalation. Profile close and disabling still reset it. |
+| Settings model in `core/`, dialog only binds widgets (Phase 4) | Every rule (ranges, custom-message validation, serialization, conflicts) is unit-tested without Qt and shared with the parser, so the dialog can't drift from the JSON format. |
+| Apply settings in place unless tracking settings changed (Phase 4) | Changing personality or alerts mid-review shouldn't end the session or reset detection timers. |
+| One speech engine and one tray icon for live interventions and previews (Phase 4) | Previews can't talk over live messages, and there are never two tray icons. |
+| Add-ons → Config opens the window, Shift+Config keeps the JSON editor (Phase 4) | Supported API in both versions, and the JSON editor stays reachable. |
 | Speech busy-guard: Qt completion signal plus a length estimate (3.1) | Keeps the working QTextToSpeech backend, and stays correct when an engine reports state late or never. |
 | Decisions in `core`, delivery in a Qt-free dispatcher, Qt only in `delivery.py` | Every decision is unit-tested without Qt. The Qt layer is a few thin, failure-tolerant adapters. |
 | Anki's `tooltip` for in-app notices | Supported Anki API, non-modal, non-focusing, singleton. Matches how Anki reports its own transient events. |
@@ -547,6 +704,25 @@ live in `core/` so it can be tested without Anki.
   user's responsibility.
 - **Another Anki tooltip replaces ours.** Anki's own transient notices (for
   example "Card buried") replace ours, and vice versa.
-- **Headless runs on Anki 25.7.5 aren't isolated** from a running Anki.
-  25.7.5 ignores `ANKI_SINGLE_INSTANCE_KEY` (26.9.4 honors it), so run those
-  only while your own Anki is closed.
+- **Anki 25.7.5 ignores `ANKI_SINGLE_INSTANCE_KEY`**, so one 3.1 test run
+  raised the user's Anki window. Fixed in Phase 4 by
+  `tools/headless/isolation.py`, which every driver must use.
+
+## Known limitations (Phase 4)
+
+- **Appearance and sound need a human.** Headless runs check palette, layout
+  and behavior, not how the window looks or whether previews are audible.
+  The compact layout was confirmed by hand on macOS (every tab fits at the
+  default size). Native-style renders were checked only with the window
+  inactive, where macOS draws the selected tab grey rather than in the accent
+  color. Windows and Linux haven't been checked.
+- **The live warning banner** appears only for changes made through Anki
+  (the JSON editor, the menu toggle). A `meta.json` edited by hand while
+  Anki runs is caught by the conflict check at save time instead.
+- **OS notification previews** can't be tested offscreen (no system tray),
+  and are verified only on macOS.
+- **The CI job that runs the Qt tests** installs a few Linux Qt libraries.
+  That job hasn't been run yet; the same tests pass locally against
+  `aqt` 25.7.5 and 26.9.4.
+- **Restore Defaults clears custom messages**, like Anki's own JSON editor.
+  Cancel undoes it.

@@ -125,6 +125,21 @@ class ReviewSessionController:
         if self._interventions is not None:
             self._interventions.shutdown()
 
+    @property
+    def interventions(self) -> InterventionDispatcher | None:
+        return self._interventions
+
+    def replace_interventions(self, interventions: InterventionDispatcher | None) -> None:
+        """Apply new intervention settings without restarting the session.
+
+        Used when only intervention/alert settings changed: detection timers,
+        the open incident and the session keep running. Shared state
+        (cooldown, escalation) lives in the engines' common memory.
+        """
+        old, self._interventions = self._interventions, interventions
+        if old is not None and old is not interventions:
+            old.shutdown()
+
     # -- Intentional breaks ---------------------------------------------------
 
     def start_break(self, seconds: float) -> None:

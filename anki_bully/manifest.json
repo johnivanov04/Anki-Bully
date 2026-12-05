@@ -1,7 +1,7 @@
 {
     "package": "anki_bully",
     "name": "Anki Bully",
-    "human_version": "0.1.0",
+    "human_version": "0.2.0",
     "min_point_version": 250700,
     "homepage": "https://github.com/johnivanov04/Anki-Bully",
     "conflicts": []

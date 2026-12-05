@@ -4,13 +4,18 @@ Ten phases, delivered in order. Each one ships tested, documented and within
 the [privacy guarantees](PRIVACY.md). Scope beyond the current phase is a
 proposal and may change.
 
+**v0.2.0 (desktop MVP)** contains Phases 0–4.1; see the
+[changelog](../CHANGELOG.md). It hasn't been published yet: AnkiWeb
+packaging and a verified Windows/Linux matrix are part of Phase 9. Phase 5 is
+next.
+
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Project foundation | ✅ |
 | 1 | Review session tracking and basic inactivity | ✅ |
 | 2 | Adaptive distraction detection | ✅ |
-| 3 | Intervention engine (3.1: reliability) | ✅ current |
-| 4 | Settings interface | planned |
+| 3 | Intervention engine (3.1: reliability) | ✅ |
+| 4 | Settings interface (4.1: layout polish) | ✅ v0.2.0 |
 | 5 | Local analytics | planned |
 | 6 | Mobile communication | planned |
 | 7 | Android companion app | planned |
@@ -60,7 +65,7 @@ detection" phases.
 - Legitimate interruptions handled: Anki dialogs, audio playback, progress
   dialogs and a busy UI thread.
 
-## Phase 3: Intervention engine ✅ (current)
+## Phase 3: Intervention engine ✅
 
 - Pure-Python engine that reacts only to *new* distraction incidents, with a
   global 30 s cooldown (suppressed, never queued) and optional per-session
@@ -91,13 +96,31 @@ detection" phases.
   estimate where the engine doesn't report state
 - Cooldown and session escalation survive saving the config
 
-## Phase 4: Settings interface
+## Phase 4: Settings interface ✅
 
-- A proper settings dialog replacing the raw JSON config editor: detection,
-  personality preview, channels, custom message editor
-- Accessible, keyboard-friendly controls; break controls and status
+- Native Qt settings window (Tools → Anki Bully → Settings…, and Add-ons →
+  Config; Shift+Config keeps Anki's JSON editor) with Personality,
+  Detection, Alerts and Privacy tabs and a master switch
+- Personality descriptions, live examples from the real message library,
+  custom message editor for the `any`/`inactivity`/`focus_loss` categories
+- Test voice / test notification previews that can't affect review state
+- Save / Cancel / Restore Defaults, validation with the same rules as the
+  parser, unknown keys kept, conflict handling for changes made elsewhere
+- Settings applied in place when tracking isn't affected (no session restart)
+- Tools menu: settings, on/off, break status, 1/5/10-minute breaks, end break
+- Reliability: speech with an unconfirmed end is stopped before the next
+  message; headless Anki test runs are isolated from your own Anki
 
-## Phase 5: Local analytics
+### Phase 4.1: Settings layout polish ✅
+
+- Compact section headings, short descriptions with details in tooltips
+  (also read by screen readers)
+- A default size that fits the screen, and a "More below ↓" button when a
+  tab is cut off
+- Reorganized Personality, Alerts and Privacy tabs
+- Native tab style, so the selected tab is clearly visible on macOS
+
+## Phase 5: Local analytics (next)
 
 - Optional persistence of the adaptive history and distraction counts in
   `user_files/`, with export and delete controls

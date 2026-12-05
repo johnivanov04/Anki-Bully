@@ -1,5 +1,11 @@
 **Anki Bully settings**
 
+Most people should use the settings window instead of editing this JSON:
+**Tools → Anki Bully → Settings…**, or the **Config** button in Tools →
+Add-ons. To get this JSON editor from the Add-ons screen, hold **Shift**
+while clicking **Config**. Both edit the same settings, and changes made
+here are picked up by an open settings window.
+
 *Detection*
 
 - `enabled` (`true`/`false`, default `true`): master switch for the add-on.
@@ -66,8 +72,11 @@ which nothing is detected or said, or ends a break early.
 Coming back to Anki after being away ends that distraction: leaving again
 counts as a new one, even if you haven't reviewed a card in between.
 
-Changes take effect as soon as you save. A review session in progress is
-ended and a new one starts. The learned timing history, any break, the
-cooldown and this session's distraction count are kept. Invalid values fall back to their defaults and are reported in the
+Changes take effect as soon as you save. If only personality, alert or
+message settings changed, a review in progress just continues. If detection
+settings changed (or `enabled`), the review session in progress ends and a
+new one starts. Either way, the learned timing history, any break, the
+cooldown and this session's distraction count are kept. Keys this version
+doesn't know are kept when the settings window saves. Invalid values fall back to their defaults and are reported in the
 add-on's log (without the text of your custom messages). Anki Bully never
 stores card content or personal data.

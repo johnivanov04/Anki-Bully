@@ -163,12 +163,16 @@ class InterventionDispatcher:
             self._safely("Speech stop", self._speaker.stop)
 
     def shutdown(self) -> None:
-        """Stop speech and release engines. Safe to call repeatedly."""
+        """Stop speech and hide the tray icon. Safe to call repeatedly.
+
+        The speech engine and tray icon are shared and owned by
+        :mod:`.addon`, which releases them when the add-on is torn down.
+        """
         self._deferred = None
         if self._speaker is not None:
-            self._safely("Speech shutdown", self._speaker.shutdown)
+            self._safely("Speech stop", self._speaker.stop)
         if self._notifier is not None:
-            self._safely("System notification shutdown", self._notifier.shutdown)
+            self._safely("System notification cleanup", self._notifier.hide)
 
     # -- Internals ----------------------------------------------------------
 

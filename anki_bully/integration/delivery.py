@@ -27,9 +27,10 @@
   speaker counts as busy from ``say()`` until the engine reports completion
   (``Ready`` after ``Speaking``) **or** a conservative length estimate
   (:func:`estimate_speech_seconds`) runs out, whichever comes first. A
-  message is never started while busy, so even a long custom message can't
-  overlap the next intervention, and AVSpeechSynthesizer never queues a
-  stale utterance behind it.
+  message is never started while busy. If the estimate ran out without a
+  confirmed end, the previous utterance is explicitly stopped before the
+  next starts (Phase 4), so overlap never depends on the estimate being
+  right, and AVSpeechSynthesizer never queues a stale utterance behind it.
 
 Nothing here forces Anki to the foreground or calls ``activateWindow()``.
 """
@@ -54,6 +55,8 @@ SPEECH_WORDS_PER_SECOND = 2.0
 """Deliberately slow (120 wpm; macOS speaks ~3 words/s), so estimates err long."""
 SPEECH_MIN_SECONDS = 2.0
 SPEECH_MAX_SECONDS = 60.0
+SPEECH_STUCK_GRACE_SECONDS = 15.0
+"""An engine still claiming "Speaking" this long after the estimate is treated as stuck."""
 _BUSY_STATES = frozenset({"Speaking", "Synthesizing", "Paused"})
 
 
@@ -64,14 +67,14 @@ def estimate_speech_seconds(text: str) -> float:
     return min(SPEECH_MAX_SECONDS, max(SPEECH_MIN_SECONDS, 1.0 + words / SPEECH_WORDS_PER_SECOND))
 
 
-def show_tooltip(mw: AnkiQt, text: str, duration_ms: int) -> None:
-    """Show a non-modal, non-focusing notice over Anki's main window."""
+def show_tooltip(parent: Any, text: str, duration_ms: int) -> None:
+    """Show a non-modal, non-focusing notice over ``parent`` (normally Anki's main window)."""
     from aqt.utils import tooltip
 
     tooltip(
         f"<b>{html.escape(NOTIFICATION_TITLE)}</b><br>{html.escape(text)}",
         period=duration_ms,
-        parent=mw,
+        parent=parent,
     )
 
 
@@ -122,7 +125,13 @@ class TrayNotifier:
 
 
 class QtSpeaker:
-    """Local text-to-speech through ``QTextToSpeech`` (one engine, never overlapping)."""
+    """Local text-to-speech through one ``QTextToSpeech`` engine, never overlapping.
+
+    One instance is shared by live interventions and the settings dialog's
+    voice preview (see :mod:`.addon`), so the two can't talk over each other.
+    Each utterance carries a ``tag`` so the dialog can stop its own preview
+    without cutting off a live intervention.
+    """
 
     def __init__(
         self,
@@ -132,13 +141,21 @@ class QtSpeaker:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._parent = parent
-        self._volume = volume
+        self.volume = volume
+        """Default volume (0-1) for utterances that don't pass their own."""
         self._logger = logger
         self._clock = clock
         self._engine: Any = None
-        self._unavailable = False
+        self._unavailable_reason: str | None = None
         self._busy_until: float | None = None
+        """Estimated end of the current utterance; ``None`` once its end is confirmed."""
         self._started = False
+        self._tag: str | None = None
+
+    @property
+    def unavailable_reason(self) -> str | None:
+        """Why speech can't be used, once that's known (``None`` if it's fine so far)."""
+        return self._unavailable_reason
 
     def prepare(self) -> None:
         self._ensure_engine()
@@ -147,48 +164,63 @@ class QtSpeaker:
         engine = self._engine
         if engine is None:
             return False
+        now = self._clock()
         if _state_name(engine.state()) in _BUSY_STATES:
-            return True
-        return self._busy_until is not None and self._clock() < self._busy_until
+            # Trust the engine, unless it has claimed to be speaking for far
+            # longer than any message could take (a stuck engine).
+            return self._busy_until is None or now < self._busy_until + SPEECH_STUCK_GRACE_SECONDS
+        return self._busy_until is not None and now < self._busy_until
 
-    def speak(self, text: str) -> bool:
+    def speak(self, text: str, *, volume: float | None = None, tag: str = "intervention") -> bool:
+        """Start speaking without blocking. ``False`` if busy or unavailable."""
         engine = self._ensure_engine()
-        if engine is None:
+        if engine is None or self.is_speaking():
             return False
-        if self.is_speaking():
-            return False
-        engine.setVolume(self._volume)
+        if self._busy_until is not None or _state_name(engine.state()) in _BUSY_STATES:
+            # The previous utterance's end was never confirmed: its estimate ran
+            # out (or the engine looks stuck). Stop it explicitly rather than
+            # assume it finished, so the next one can't overlap or queue behind it.
+            engine.stop()
+            self._logger.debug("Speech end not confirmed; stopped it before the next message.")
+        engine.setVolume(self.volume if volume is None else volume)
         self._started = False
         self._busy_until = self._clock() + estimate_speech_seconds(text)
+        self._tag = tag
         engine.say(text)
         return True
 
-    def stop(self) -> None:
+    def stop(self, tag: str | None = None) -> None:
+        """Stop speaking. With ``tag``, only if the current utterance has that tag."""
+        if tag is not None and tag != self._tag:
+            return
         self._busy_until = None
         self._started = False
+        self._tag = None
         if self._engine is not None:
             self._engine.stop()
 
     def shutdown(self) -> None:
         engine, self._engine = self._engine, None
-        self._unavailable = False  # may be retried after reconfiguration
+        self._unavailable_reason = None  # may be retried later
         self._busy_until = None
         self._started = False
+        self._tag = None
         if engine is not None:
             engine.stop()
             engine.deleteLater()
 
     def _on_state_changed(self, state: object) -> None:
-        """Qt's completion signal: ``Ready`` after ``Speaking`` ends the utterance early."""
+        """Qt's completion signal: ``Ready`` after ``Speaking`` confirms the end."""
         name = _state_name(state)
         if name in ("Speaking", "Synthesizing"):
             self._started = True
         elif name in ("Ready", "Error") and self._started:
             self._started = False
             self._busy_until = None
+            self._tag = None
 
     def _ensure_engine(self) -> Any:
-        if self._engine is not None or self._unavailable:
+        if self._engine is not None or self._unavailable_reason is not None:
             return self._engine
         try:
             # Not re-exported by aqt.qt. Anki 25.07+ is PyQt6-only.
@@ -204,17 +236,15 @@ class QtSpeaker:
             reason = getattr(error_reason(), "name", "unknown") if error_reason else "unknown"
             engine.deleteLater()
             return self._give_up(f"the speech engine reported an error ({reason})")
-        engine.setVolume(self._volume)
+        engine.setVolume(self.volume)
         engine.stateChanged.connect(self._on_state_changed)
         self._engine = engine
-        self._logger.info(
-            "Speech engine ready (%s, volume %.0f%%).", engine.engine(), self._volume * 100
-        )
+        self._logger.info("Speech engine ready (%s).", engine.engine())
         return engine
 
     def _give_up(self, reason: str) -> None:
-        self._unavailable = True
-        self._logger.warning("Voice interventions unavailable: %s.", reason)
+        self._unavailable_reason = reason
+        self._logger.warning("Voice unavailable: %s.", reason)
 
 
 def _state_name(state: object) -> str:

@@ -237,9 +237,8 @@ def _parse_custom_messages(raw: Mapping[str, Any], warnings: list[str]) -> Custo
         kept: list[str] = []
         dropped = 0
         for message in messages:
-            text = message.strip() if isinstance(message, str) else ""
-            if text and len(text) <= MAX_CUSTOM_MESSAGE_LENGTH:
-                kept.append(text)
+            if isinstance(message, str) and custom_message_problem(message) is None:
+                kept.append(message.strip())
             else:
                 dropped += 1
         if dropped:
@@ -260,3 +259,69 @@ def _parse_custom_messages(raw: Mapping[str, Any], warnings: list[str]) -> Custo
 def _short_repr(value: object, limit: int = 40) -> str:
     text = repr(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+# -- Shared with the settings dialog (Phase 4) ---------------------------------------------
+
+NUMBER_RANGES: Mapping[str, tuple[float, float]] = {
+    "inactivity_threshold_seconds": (
+        MIN_INACTIVITY_THRESHOLD_SECONDS,
+        MAX_INACTIVITY_THRESHOLD_SECONDS,
+    ),
+    "focus_loss_grace_seconds": (MIN_FOCUS_GRACE_SECONDS, MAX_FOCUS_GRACE_SECONDS),
+    "intervention_cooldown_seconds": (MIN_COOLDOWN_SECONDS, MAX_COOLDOWN_SECONDS),
+    "reminder_interval_seconds": (MIN_REMINDER_INTERVAL_SECONDS, MAX_REMINDER_INTERVAL_SECONDS),
+    "voice_volume": (0.0, 1.0),
+}
+"""Accepted range of every numeric setting: the parser enforces these, and the
+settings dialog uses the same ones, so there are no UI-only limits."""
+
+KNOWN_KEYS = frozenset(f.name for f in fields(AddonConfig))
+
+TRACKING_FIELDS = frozenset(
+    {
+        "enabled",
+        "inactivity_threshold_seconds",
+        "adaptive_inactivity",
+        "focus_loss_detection",
+        "focus_loss_grace_seconds",
+    }
+)
+"""Settings the session tracker is built from. Changing any of them restarts
+tracking; every other setting can be applied to a running session."""
+
+
+def requires_tracking_restart(old: AddonConfig, new: AddonConfig) -> bool:
+    return any(getattr(old, name) != getattr(new, name) for name in TRACKING_FIELDS)
+
+
+def config_to_raw(config: AddonConfig) -> dict[str, Any]:
+    """Serialize to the JSON shape Anki stores (the inverse of :func:`parse_config`).
+
+    Key order matches ``config.json``. Whole-number floats are written as
+    integers, as in ``config.json``, so the JSON editor shows ``60``, not ``60.0``.
+    """
+    raw: dict[str, Any] = {}
+    for f in fields(AddonConfig):
+        value = getattr(config, f.name)
+        if isinstance(value, CustomMessages):
+            value = {key: list(getattr(value, name)) for key, name in CUSTOM_MESSAGE_KEYS.items()}
+        elif isinstance(value, Personality):
+            value = value.value
+        elif isinstance(value, float) and value.is_integer():
+            value = int(value)
+        raw[f.name] = value
+    return raw
+
+
+def custom_message_problem(text: str) -> str | None:
+    """Why a custom message would be rejected, or ``None`` if it's fine.
+
+    The message text itself is never part of the result.
+    """
+    stripped = text.strip()
+    if not stripped:
+        return "is empty"
+    if len(stripped) > MAX_CUSTOM_MESSAGE_LENGTH:
+        return f"is longer than {MAX_CUSTOM_MESSAGE_LENGTH} characters ({len(stripped)})"
+    return None

@@ -372,8 +372,8 @@ def test_speech_is_cancelled(trigger: str) -> None:
     else:
         rig.dispatcher.shutdown()
         rig.dispatcher.shutdown()
-        assert rig.speaker.shutdowns == 2
-        assert rig.notifier.shutdowns == 2
+        assert rig.speaker.shutdowns == 0, "shared engine: stopped, not released"
+        assert rig.notifier.hides >= 2
     assert not rig.speaker.speaking
 
 
