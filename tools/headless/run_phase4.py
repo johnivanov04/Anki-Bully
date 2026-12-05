@@ -28,6 +28,7 @@ sys.path.insert(0, str(REPO))
 import aqt  # noqa: E402
 
 from tools.headless.isolation import anki_argv, isolate_or_exit  # noqa: E402
+from tools.package_addon import copy_addon  # noqa: E402
 
 KEY, BASE = isolate_or_exit(aqt, Path(sys.argv[2]))
 
@@ -39,9 +40,7 @@ ProfileManager.setDefaultLang = lambda self, idx: self.setLang("en_US")  # type:
 
 addon_dir = BASE / "addons21" / "anki_bully"
 shutil.rmtree(addon_dir, ignore_errors=True)
-shutil.copytree(
-    REPO / "anki_bully", addon_dir, ignore=shutil.ignore_patterns("__pycache__", "meta.json")
-)
+copy_addon(addon_dir)  # never your meta.json or user_files data
 (addon_dir / "meta.json").write_text(
     json.dumps({"config": {"voice_volume": 0.0, "future_key": "kept"}})
 )
@@ -98,7 +97,10 @@ def open_from_menu() -> None:
     menu_action("Settings").trigger()
     check("second open reuses the same window", addon().settings_window() is window)
     tabs = [window._tabs.tabText(i) for i in range(window._tabs.count())]
-    check("four tabs", tabs == ["&Personality", "&Detection", "&Alerts", "Pri&vacy"])
+    check(
+        "five tabs",
+        tabs == ["&Personality", "&Detection", "&Alerts", "Yo&ur data", "Pri&vacy"],
+    )
     check(
         "follows Anki's light palette",
         lightness(window.dialog) == lightness(aqt.mw) and lightness(window.dialog) > 128,

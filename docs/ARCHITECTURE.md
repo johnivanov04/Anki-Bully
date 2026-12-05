@@ -28,8 +28,10 @@
             │ anki_bully/core/  (pure Python, typed)       │
             │   config, session tracker, adaptive stats,   │
             │   focus-loss + incident model, intervention  │
-            │   decisions, messages, breaks (fake-able     │
-            │   monotonic clock, injected randomness)      │
+            │   decisions, messages, breaks, analytics     │
+            │   records and reports (fake-able monotonic   │
+            │   clock, injected randomness); storage.py is │
+            │   the only module that touches files         │
             └──────────────────────────────────────────────┘
 ```
 
@@ -84,13 +86,19 @@ when the `aqt` package is installed for type hints.
   imported inside Anki and by the Qt tests.
 - `previews.py` (Phase 4): Test voice and Test notification. They are
   Qt-free and go straight to the shared delivery channels.
+- `analytics.py` (Phase 5): `ProfileData`, the open profile's local data
+  (focus analytics and remembered timings), and the storage `Worker`. Qt-free.
+- `report_window.py` (Phase 5): the native Focus Report. `layout.py` holds
+  the layout helpers it shares with the settings window, and
+  `data_actions.py` the export/delete/reset confirmations both use.
 - `addon.py` also owns the shared `QtSpeaker` and `TrayNotifier` (one
   speech engine and one tray icon, used by live interventions and previews),
-  the single settings window, and the per-profile `TimingHistory` and
-  `BreakTimer`.
-  Both survive sessions and config changes, are cleared on
-  `profile_will_close` and when the add-on is disabled, and are never written
-  to disk. It installs the menu and builds the intervention dispatcher from
+  the single settings window and Focus Report, the per-profile
+  `TimingHistory` and `BreakTimer`, and the open profile's `ProfileData`.
+  The history and break survive sessions and config changes and are cleared
+  on `profile_will_close` and when the add-on is disabled. The break is never
+  written to disk; the history only with `persist_adaptive_history` (Phase 5,
+  below). It installs the menu and builds the intervention dispatcher from
   config. Teardown removes the menu, stops speech, and hides and deletes the
   tray icon.
 
@@ -103,13 +111,15 @@ when the `aqt` package is installed for type hints.
 | `reviewer_did_show_answer` | `(card)` | Records the answer reveal |
 | `reviewer_did_answer_card` | `(reviewer, card, ease)` | Records the grade and the card's timing |
 | `reviewer_will_end` | `()` | Ends the session (fired from `Reviewer.cleanup()`) |
-| `profile_will_close` | `()` | Ends the session, stops the timer, clears the adaptive history (profile switch and app quit) |
+| `profile_will_close` | `()` | Ends the session, stops the timer, saves and closes the profile's local data (Phase 5), then clears the adaptive history (profile switch and app quit) |
+| `profile_did_open` | `()` (Phase 5) | Opens the new profile's local data and restores its remembered timings. Anki loads add-ons before the first profile opens, so this is how the first profile's data opens too |
 | Qt `QGuiApplication.applicationStateChanged` | `(state)` | Anki became the active app, or stopped being it: focus-loss detection |
 | Qt `QAction.triggered` (Tools → Anki Bully items) | `(checked)` | Start a 1/5/10-minute break, or end it |
 | Qt `QMenu.aboutToShow` (Tools → Anki Bully) | `()` | Refresh "End break now (m:ss left)" and its enabled state |
 
 Phase 3 adds no `gui_hooks`. Interventions run from the existing poll timer
-and the application-state slot.
+and the application-state slot. Phase 5 adds `profile_did_open` and reports
+session events to an observer from the existing callbacks.
 
 The following are polled once per tick. These are public APIs that Anki itself
 uses, and they were verified in the 25.07 source and in the installed 26.9.4:
@@ -211,9 +221,12 @@ outliers, whereas a mean/SD rule would be dragged by every long absence.
 - **Invalid data** (non-finite, ≤ 0, or over 1 hour) is never recorded.
 - **Fixed mode** (`adaptive_inactivity: false`) always uses the fixed value.
   Observations are still collected, so switching back doesn't start cold.
-- **Lifetime:** in memory only. The history survives review sessions and
-  config changes within a profile, and is cleared when the profile closes or
-  tracking is disabled.
+- **Lifetime:** in memory by default. The history survives review sessions
+  and config changes within a profile, and is cleared when the profile
+  closes or tracking is disabled. With `persist_adaptive_history` (Phase 5,
+  off by default) it's also saved per profile and restored when the profile
+  opens; see "Local data" below. The algorithm and its parameters are the
+  same either way.
 
 All of these numbers are **provisional engineering defaults, not empirically
 validated values.** They are constants in `AdaptiveSettings` (only the
@@ -466,7 +479,7 @@ lives in `addon.py`:
 | Leaving review | Kept. |
 | Profile close | Cancelled. |
 | Disabling the add-on | Cancelled. |
-| Quitting Anki | Discarded (in memory only). |
+| Quitting Anki | Discarded (never saved). |
 
 ## Settings interface (Phase 4)
 
@@ -481,7 +494,8 @@ JSON editor (Shift+Config) ─▶ setConfigUpdatedAction ─▶ addon.apply_conf
                                                       └─▶ open window: "changed elsewhere"
 ```
 
-**Layout.** A master "Enable Anki Bully" switch above four tabs:
+**Layout.** A master "Enable Anki Bully" switch above five tabs (Your data
+was added in Phase 5; see "Local data" below):
 - **Personality:** the four personalities with descriptions, and Ruthless's
   profanity warning. Examples come from the real library: three at a time,
   "Show more", and a switch between inactivity and switching away. Then the
@@ -558,7 +572,7 @@ window.
   detection" above.
 - **Size:** the window opens at 600×580, capped at 90%×85% of the screen's
   available area (`fit_size`), with a 420×340 minimum that also shrinks on
-  tiny screens. All four tabs fit at the default size (checked offscreen).
+  tiny screens. Every tab fits at the default size (checked offscreen).
 - **Scrolling:** tabs scroll only vertically. Whenever content is clipped, a
   "More below ↓" button appears at the bottom of the tab; it scrolls down a
   page and disappears at the end. macOS overlay scroll bars are otherwise
@@ -609,6 +623,168 @@ before a test driver starts Anki. It:
 
 `tools/headless/run_phase4.py` drives the settings UI this way.
 
+## Local data and the Focus Report (Phase 5)
+
+Two opt-in features, both off by default and independent of each other:
+**focus analytics** (`analytics_enabled`) and **remembered learned timings**
+(`persist_adaptive_history`). What every number means is defined in
+[ANALYTICS.md](ANALYTICS.md); what is stored and for how long, in
+[PRIVACY.md](PRIVACY.md).
+
+```
+ReviewSessionController ──events──▶ addon._router ──▶ ProfileData (open profile)
+  (session start/end, every tick,      │                 ├─ SessionRecorder (core): time categories,
+   review events, distractions,        │                 │    incidents/episodes, response samples
+   app activation, breaks, profile)    │                 ├─ TimingHistory (shared with detection)
+InterventionDispatcher ──DeliveryReport┘                 └─ Worker thread ──▶ storage.py (SQLite)
+                                                              ├─ profiles/<key>/analytics.sqlite3
+Focus Report / Settings "Your data" ──hooks──▶ addon ─────────┘  └─ profiles/<key>/timings.sqlite3
+```
+
+**Separation.** Analytics only *receive* copies of what detection and the
+intervention engine already decided. The controller calls its
+`SessionObserver` after the tracker has handled an event, and wraps every
+call, so an analytics failure is logged (by type) and never changes
+detection, interventions or scheduling. Previews never reach the
+dispatcher, so they're never counted.
+
+**Modules.**
+
+| Module | Role |
+|---|---|
+| `core/analytics.py` | `SessionRecorder`: one record per review session; `Observation` → time categories; incident/episode counting; response samples; config-restart continuation |
+| `core/report.py` | Periods, totals, rates, comparisons, trend buckets, response medians, learning summary, formatting |
+| `core/storage.py` | The only module that touches files: profile folders, `AnalyticsStore`, `TimingStore`, CSV export, deletion |
+| `integration/analytics.py` | `ProfileData` (per profile: configure, record, checkpoint, restore, delete) and the `Worker` |
+| `integration/report_window.py` | The Focus Report window and its trend chart |
+| `integration/data_actions.py` | Export / delete / reset with confirmations, shared by both windows |
+| `integration/layout.py` | Layout helpers shared with the settings window (Phase 4.1 rules) |
+
+**Recording.** About once a second (on the existing poll tick), and on
+review events, focus changes and break changes, the controller sends an
+`Observation`: break, active detector episodes of an open incident, an Anki
+dialog in front. The recorder gives each interval the category observed at
+its start, so the five categories always sum to the session's duration.
+Intervals longer than 3 s are "unobservable" (same rule as the tracker's
+poll-gap detection) unless a break or a switch away was in progress.
+
+**Threading and performance.** Every SQLite call runs on one worker thread
+per profile (`ThreadWorker`, a daemon thread with a queue). The UI thread
+only builds small immutable snapshots and queues them:
+
+- **Writes:** a session's record at most every 60 s (`CHECKPOINT_SECONDS`)
+  and at its end; timings when they changed, at most every 60 s, at session
+  end and at profile close. Each write is one short transaction.
+- **Reads** (opening the Focus Report, export, status, restoring timings)
+  go through the same queue, so they see every earlier write. The UI waits
+  for them at most 2 s (10 s for export and delete) and shows an error
+  rather than hanging. Queries read at most two periods of per-session rows
+  through an index on the date: a few hundred rows for heavy daily use over
+  a year.
+- **Ticks** stay O(1): an observation is a few comparisons and additions.
+- Nothing is created until a feature needs it. With both off, reviewing
+  writes nothing and starts no thread; opening the Focus Report or the Your
+  data tab starts the profile's worker only to look for saved data, and
+  creates no file or folder.
+
+**Schema** (SQLite, `PRAGMA user_version`):
+
+```
+analytics.sqlite3 (version 1)
+  sessions(id INTEGER PRIMARY KEY, local_date TEXT, status TEXT, end_reason TEXT,
+           total_seconds, focused_seconds, distracted_seconds, break_seconds,
+           excluded_seconds, unobservable_seconds,
+           distracted_inactivity_seconds, distracted_focus_loss_seconds,
+           longest_focus_seconds REAL,
+           review_attempts, incidents, episodes_inactivity, episodes_focus_loss,
+           interventions, reminders, interventions_confirmed INTEGER)
+    index on local_date
+  responses(session_id → sessions.id ON DELETE CASCADE, kind TEXT, outcome TEXT,
+            was_away INTEGER, resume_seconds REAL NULL, return_seconds REAL NULL)
+
+timings.sqlite3 (version 1)
+  samples(phase TEXT, position INTEGER, seconds REAL, PRIMARY KEY(phase, position))
+```
+
+Per-session aggregates, not event logs. The only finer-grained rows are
+response samples (one per distraction that got a message), which a median
+needs. There are no timestamps beyond the local date, and no IDs except
+SQLite's own row IDs. Every `DistractionKind` has its own columns (a test
+enforces it), so a new detector needs a migration.
+
+**Schema changes.** `migrations` maps a version to its upgrade; all steps
+and the new `user_version` run in one transaction, so a failed migration
+leaves the old database untouched. A database from a *newer* add-on version
+is never modified: reads return nothing, writes are refused, and the report
+says so.
+
+**Failures and recovery** (all non-fatal; the review continues):
+
+| Situation | Behavior |
+|---|---|
+| Nothing stored yet | Reads find nothing; nothing is created until the first write |
+| Corrupted analytics file | Set aside as `analytics.sqlite3.corrupt` (one slot), a fresh database started, and the report says so |
+| Corrupted timings file | Deleted and started fresh (it's only a cache) |
+| Invalid rows or timings | Skipped (counted in the log); timings must be finite, > 0 and ≤ 3600 s, for a known phase; at most 100 per phase kept |
+| Locked | Waits up to 2 s, then that write fails; the next checkpoint writes the full record again |
+| Read-only or full disk, missing folder | Writes fail and are logged; reading still works where possible |
+| Anki quits unexpectedly | At most 60 s of the current record is lost. Its last checkpoint stays `in_progress` and is marked `incomplete` at the next write |
+| Worker stuck | The UI stops waiting after the timeout; a profile switch waits at most 3 s |
+| Slow export, delete or reset (e.g. the system holds the first write into a protected folder) | After 10 s the window says it continues in the background; it isn't cancelled, and its outcome is logged |
+| Export fails | The message gives the reason ("can't write the export (PermissionError)"), the log records it, and no partial file is left |
+
+**Lifecycle.**
+
+| Event | Local data |
+|---|---|
+| Profile opens (`profile_did_open`, or first use after setup) | `ProfileData` created for that profile; remembered timings restored (saved ones before any already in memory) |
+| Review session starts / ends | Record starts / is saved as `complete` (empty sessions < 10 s aren't saved) |
+| Settings saved, tracking restarted (`reconfigured`) | The record continues in the new tracker session. A distraction still going isn't counted again. If no session follows, the record ends there |
+| Analytics turned off | Recording stops at once; nothing more is queued, and saves already queued are dropped (a write generation is bumped); saved data stays. Turning Anki Bully off in the same save applies this before closing, so there's no final save |
+| Remembered timings turned off | Saved copy deleted; learning continues in memory |
+| Delete focus data | Record restarts from now (if on); saves queued from before are dropped; database and side files deleted |
+| Profile closes | Session saved, timings saved, worker finishes (≤ 3 s), the Focus Report closes, then the history is cleared |
+| Add-on disabled | Pending record finished, everything saved and closed; nothing recorded while disabled |
+
+**Profiles.** Folders are keyed by a salted hash of the profile name (the
+salt is random per installation), so profiles never share data and the
+folder name doesn't reveal the profile. `ProfileData` is replaced whenever
+the open profile's name changes, so a profile switch while the add-on is
+disabled (no hooks) is still picked up on next use.
+
+**Focus Report.** A non-modal window built by composition, one at a time
+(like the settings window), refreshed when brought to the front. Periods:
+Today, Last 7 days (the default), Last 30 days and All time. Eight summary
+tiles reflow from four columns to two or one. Below them: a comparison line,
+the trend chart (days, or weeks for long all-time spans), distractions by
+detector, responses after a message, learned timings, and a caveat.
+
+- **Chart:** a `QWidget` painted only with the palette's active highlight
+  and text roles. Distraction is hatched, so the series don't rely on color.
+  Hover or the arrow keys show a bar's numbers in a label under it, which
+  screen readers read too.
+- **Empty and partial states:**
+  - analytics off with no data: an explanation and a button to Settings
+  - an empty period
+  - unreadable or newer-version data
+  - saved data while analytics are off: a banner
+  - rates under 5 min of study time: "—" with the reason
+  - comparisons under 15 min: a note
+  - response medians under 5 samples: "not enough data yet (n of 5)"
+  - incomplete sessions: counted in the subtitle
+- **Theme:** no colors, palettes or style sheets are set (a test checks the
+  sources of `report_window.py`, `layout.py` and `data_actions.py`).
+
+**Settings → Your data** holds both switches (applied on Save, like every
+setting) and the immediate actions:
+- Open Focus Report
+- Export CSV…
+- Delete focus data… (confirmed)
+- Reset learned timings… (confirmed)
+
+It also shows each phase's learning progress and the profile's storage
+folder.
+
 ## Key decisions
 
 | Decision | Rationale |
@@ -642,6 +818,13 @@ before a test driver starts Anki. It:
 | Escalation adds a count line instead of changing personality | Ruthless stays strictly opt-in, and the count is always true. |
 | Break state in memory, kept across reconfiguration | Saving the config shouldn't end a break. A new profile or a disabled add-on starts clean. |
 | Folder name `anki_bully` | A valid module name. AnkiWeb installs use a numeric folder name, so code relies on relative imports and `__name__`, never the literal name. |
+| Analytics as per-session aggregates in SQLite | The report needs sums over sessions, never raw event streams. SQLite (standard library) gives transactions, versioning and safe concurrent reading; one file per feature per profile makes deletion complete. |
+| Distraction time from detection, not from the episode start | Never reclassifies time already counted (checkpoints stay consistent), and doesn't count the normal thinking time below a threshold as distraction. Estimated focus is therefore generous; see ANALYTICS.md. |
+| Sessions belong to the day they started | No splitting at midnight: robust to DST and clock changes, never double-counts. Long sessions over midnight count for the first day. |
+| One response sample per distraction | Several messages (reminders) for one distraction would otherwise share one resumption. |
+| A worker thread for storage | Keeps disk latency (fsync, locks) off Anki's UI thread; reads go through the same queue, so they see every earlier write. |
+| Salted hash of the profile name for folders | Profiles stay separate, and the folder neither reveals the name nor links the same name across computers. |
+| `user_files` (not the Anki profile folder) | Preserved on add-on updates, never synced, removed with the add-on, and never anywhere near the collection. |
 
 ## Future: mobile companions (Phases 6–8)
 
@@ -726,3 +909,35 @@ live in `core/` so it can be tested without Anki.
   `aqt` 25.7.5 and 26.9.4.
 - **Restore Defaults clears custom messages**, like Anki's own JSON editor.
   Cancel undoes it.
+
+## Known limitations (Phase 5)
+
+- **Estimates, not measurements.** Focus is "no distraction detected", and
+  includes up to one threshold or grace period at the start of each
+  detected distraction. Inactivity can be a hard card. See ANALYTICS.md.
+- **About a second of resolution.** States are sampled on the 1 s tick and
+  at review and focus events.
+- **The card on screen when settings restart tracking isn't counted.** The
+  restarted tracker doesn't know that card (a Phase 3.1 limitation), so its
+  grade isn't a review attempt and doesn't resume a response sample. The
+  next card is counted normally.
+- **Unique cards aren't counted**, only grading attempts, because card IDs
+  are never stored.
+- **Auto-advance** reveals answers by itself; with it on, a revealed answer
+  may count as resuming even if you weren't there.
+- **Sessions over midnight** count entirely towards the day they started,
+  and a wrong system clock at the start gives the wrong date.
+- **Renamed or deleted profiles** leave their folder behind (under a key
+  that no longer matches) until the add-on is removed.
+- **Delivery confirmation is what the channels report.** The OS accepting a
+  notification doesn't prove it was shown.
+- **Up to 60 s is lost** if Anki quits unexpectedly. Time after the last
+  checkpoint is never estimated.
+- **A corrupted analytics file found while only reading** (analytics off)
+  is set aside and replaced by an empty database: a file without records.
+- **Verification.** The analytics logic, storage failure modes and both
+  windows are tested automatically. Isolated headless runs in real Anki
+  26.9.4 and 25.7.5 cover a full review with storage, the report, restore
+  and deletion. Native macOS appearance was checked only in rendered images
+  of hidden windows. Neither a person nor Windows or Linux has run it yet
+  (DEVELOPMENT.md rows 74 onwards).

@@ -16,15 +16,19 @@ accepted.
 - **Modify your Anki collection.** It only reads review timing data Anki
   already keeps.
 
-## What Anki Bully may store (future phases)
+## What Anki Bully may store
 
-All of this is stored locally in the add-on's `user_files/` folder, under your
-control, and deletable at any time:
+Only what you turn on, only on this computer, and deletable at any time:
 
-- Aggregate timing statistics, such as typical seconds per card, used for
-  adaptive inactivity detection.
-- Focus/distraction event counts and timestamps for local analytics.
-- Your settings (stored by Anki in the add-on's `meta.json`).
+- **Your settings**, stored by Anki in the add-on's `meta.json` (as for every
+  add-on), including your custom messages.
+- **Focus analytics** (Phase 5, off by default): one record of totals per
+  review session. Details below.
+- **Remembered learned timings** (Phase 5, off by default): the adaptive
+  history of bare question and answer durations.
+
+Both Phase 5 stores live in the add-on's `user_files/` folder, separately per
+Anki profile. They're never written to your collection.
 
 ## Mobile companion apps (future)
 
@@ -33,7 +37,7 @@ happened at time T", to your desktop over your local network after you pair
 them explicitly. They will not send app names, URLs, notification contents or
 any other phone data.
 
-## Current status (Phase 4)
+## Current status (Phase 5)
 
 During review sessions the add-on observes the following, and nothing else:
 
@@ -46,15 +50,17 @@ During review sessions the add-on observes the following, and nothing else:
   **whether card audio is playing**. Both are used only to avoid false
   alarms (and to avoid talking over card audio).
 
-What is kept, **in memory only**:
+What is kept **in memory** (and only there, unless you turn on one of the
+stores described below):
 
 - The current session's counters and per-card timings, discarded when the
   session ends.
 - The adaptive **timing history**: up to 100 recent question durations and
   100 answer durations, as bare numbers in seconds. They have no card,
-  deck, date or grade attached. The history is cleared when the profile
-  closes (switching profiles or quitting Anki) and when the add-on is
-  disabled. It is never written to disk.
+  deck, date or grade attached. The in-memory copy is cleared when the
+  profile closes (switching profiles or quitting Anki) and when the add-on
+  is disabled. It's written to disk only if you turn on **Remember learned
+  timings** (see below).
 - Intervention state: when the last message was shown (for the cooldown),
   how many distractions and messages this review session has had (for
   escalation and reminders), whether the current distraction has had its
@@ -64,6 +70,94 @@ What is kept, **in memory only**:
   add-on or its interventions are disabled.
 - Break state: when the current break ends. Cancelled on profile close.
 - Card IDs, only to recognise duplicate events, discarded with the session.
+
+### Focus analytics (off by default)
+
+Turn on **Save focus analytics on this computer** (Tools → Anki Bully →
+Settings… → Your data, or `analytics_enabled`). Then, for each review
+session, Anki Bully saves one record with:
+
+- the **local date** the session started (no time of day);
+- durations: total, estimated focus, detected distraction (in total and per
+  detector), breaks, time in other Anki windows, time Anki was busy, and the
+  longest estimated focus streak;
+- counts: review attempts (grades), distraction incidents, detector episodes
+  per detector, messages attempted and delivered, reminders;
+- for each distraction that got a message: which detector, how it ended
+  (resumed, a break, left review, another distraction), whether Anki was in
+  the background, and the seconds until you returned to Anki and resumed
+  reviewing;
+- whether the record is complete, and why the session ended (`left_review`,
+  `profile_closed`, `reconfigured`).
+
+It never contains card or note IDs, card content, deck names, grades or
+answers, message text (built-in or yours), application names, websites,
+times of day, your profile name or any identifier that could link you
+across devices. The definitions are in [ANALYTICS.md](ANALYTICS.md).
+
+While a session runs, its record is saved about once a minute so an
+unexpected quit loses at most a minute. Records left unfinished are marked
+incomplete; missing time is never filled in.
+
+**Turning it off** stops recording immediately: nothing more is written. The
+records already saved **stay until you delete them** (Your data → **Delete
+focus data…**), and the Focus Report keeps showing them, marked as saved
+data. **Export CSV…** writes a copy to a file you choose; that copy is yours
+to manage.
+
+### Remembered learned timings (off by default)
+
+Turn on **Remember learned timings between sessions** (Your data tab, or
+`persist_adaptive_history`). The adaptive history described above (bare
+durations, up to 100 per side, nothing else) is then saved for this profile
+when it changes (at most once a minute), when a session ends and when the
+profile closes, and restored when the profile opens. It's independent of
+analytics: either can be on without the other.
+
+**Turning it off** deletes the saved copy at once; learning continues in
+memory. **Reset learned timings…** forgets them in memory and on disk.
+
+### Where it's stored, and for how long
+
+```
+<Anki add-ons folder>/<add-on>/user_files/
+  profile-key.salt                   random, created on first use
+  profiles/<key>/analytics.sqlite3   focus analytics
+  profiles/<key>/timings.sqlite3     remembered learned timings
+```
+
+- **One folder per profile.** `<key>` is a hash of the profile name with a
+  random per-installation salt, so the folder doesn't reveal the profile
+  name, and the same profile name on another computer gets a different key.
+  The settings window shows the exact folder (Your data → Where it's
+  stored).
+- **Never in your collection, never synced.** Anki's sync covers your
+  collection and media, not add-on folders. Each computer keeps its own
+  data.
+- **Kept across add-on updates** (Anki preserves `user_files`).
+- **Removing the add-on** moves its whole folder, including this data, to
+  your system's Trash (Anki uses the Trash for add-on removal). Empty the
+  Trash to remove it for good.
+- **Deleting** removes the database file and every file SQLite keeps next
+  to it (`-journal`, `-wal`, `-shm`), plus any copy set aside because it was
+  unreadable. Saves still queued from before the deletion are dropped, so
+  nothing from before it comes back. Deletion applies to the current
+  profile only.
+- **Turning a store off** stops it at once. Saves still queued from before
+  are dropped, and turning Anki Bully off in the same step makes no final
+  save.
+- **Exports** are written only to the file you choose in the save dialog.
+- **Release packages never contain local data.** `tools/package_addon.py`
+  includes only an allowlist of the add-on's own files, and Git ignores the
+  data files.
+- **Limits.** Deleting can't reach copies outside the add-on: your
+  computer's own backups (for example Time Machine) may contain earlier
+  versions of the folder, a renamed or deleted Anki profile leaves its
+  folder behind until you remove the add-on, and exported CSV files are
+  yours to delete.
+- **Anki's add-on log** (below) is separate. It holds the same kind of
+  content-free lines it always did, never message text, and deleting focus
+  data doesn't clear it.
 
 ### Interventions
 
@@ -78,19 +172,22 @@ What is kept, **in memory only**:
 - **Settings window** (Tools → Anki Bully → Settings…): edits the same
   settings Anki stores for the add-on, and nothing else. Its **Privacy** tab
   summarizes this page, and a test checks the code against it: no network,
-  camera, microphone or screen-capture APIs, no subprocesses, and no files
-  written by the add-on itself. **Test voice** and **Test notification**
+  camera, microphone or screen-capture APIs and no subprocesses anywhere,
+  and file access only in the storage module (`core/storage.py`, which only
+  writes the stores above and a CSV export you ask for). **Test voice** and **Test notification**
   speak or show a sample locally. They don't count as distractions and
   aren't recorded anywhere.
 - **Speech** (off by default) uses Qt's text-to-speech with your operating
   system's built-in, local voices. The add-on never sends text to an online
   speech service, and never passes message text to a shell or another program.
-- Nothing is recorded about how you respond to a message. Persistent
-  reminders (off by default) only check whether the same distraction is
-  still going (Anki still in the background, or still no review activity),
-  and use nothing beyond the signals listed above.
+- How soon you resume after a message is recorded only with focus
+  analytics on, as described above. Persistent reminders (off by default)
+  only check whether the same distraction is still going (Anki still in the
+  background, or still no review activity), and use nothing beyond the
+  signals listed above.
 
-Nothing is written to disk except Anki's own add-on log, at
+With both Phase 5 stores off, nothing is written to disk except Anki's own
+add-on log, at
 `~/Library/Application Support/Anki2/logs/addons/anki_bully/` on macOS. It
 records lines like:
 

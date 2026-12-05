@@ -64,6 +64,11 @@ class AddonConfig:
     voice_interventions: bool = False
     voice_volume: float = 0.8
     custom_messages: CustomMessages = field(default_factory=CustomMessages)
+    # Phase 5: local data, both opt-in and independent of each other.
+    analytics_enabled: bool = False
+    """Save per-session focus analytics for this profile on this computer."""
+    persist_adaptive_history: bool = False
+    """Keep learned timings across Anki restarts (otherwise they stay in memory)."""
 
     def intervention_settings(self) -> InterventionSettings:
         return InterventionSettings(
@@ -156,6 +161,12 @@ def parse_config(raw: Mapping[str, Any] | None) -> ConfigParseResult:
         ),
         voice_volume=_parse_number(raw, "voice_volume", defaults.voice_volume, 0.0, 1.0, warnings),
         custom_messages=_parse_custom_messages(raw, warnings),
+        analytics_enabled=_parse_bool(
+            raw, "analytics_enabled", defaults.analytics_enabled, warnings
+        ),
+        persist_adaptive_history=_parse_bool(
+            raw, "persist_adaptive_history", defaults.persist_adaptive_history, warnings
+        ),
     )
     known = {f.name for f in fields(AddonConfig)}
     warnings.extend(f"Ignoring unknown config key {key!r}." for key in sorted(set(raw) - known))
@@ -288,7 +299,9 @@ TRACKING_FIELDS = frozenset(
     }
 )
 """Settings the session tracker is built from. Changing any of them restarts
-tracking; every other setting can be applied to a running session."""
+tracking; every other setting can be applied to a running session. The
+Phase 5 data settings aren't among them: turning analytics or saved timings
+on or off never restarts a review session."""
 
 
 def requires_tracking_restart(old: AddonConfig, new: AddonConfig) -> bool:

@@ -10,6 +10,9 @@ will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
 Current version: **0.2.0, desktop MVP** (Phases 0–4.1; see `CHANGELOG.md`).
+**Phase 5 (local focus analytics, remembered timings, Focus Report) is
+implemented** and awaits manual verification; keep the version at 0.2.0
+until then (v0.3.0 is the planned beta).
 Current phase: **Phase 4, settings interface (done; 4.1 layout polish done).** A native Qt
 settings window (Tools → Anki Bully → Settings…, Add-ons → Config) edits the
 same validated config. Built on **Phase 3.1, intervention reliability.** The add-on
@@ -20,8 +23,7 @@ speech. The intervention engine is level-triggered (re-evaluated every tick
 against the current distraction state), with a global cooldown, cooldown
 recovery, optional persistent reminders and optional escalation. Break mode
 lives in Tools → Anki Bully. Do not implement later-phase features unless explicitly
-asked: persistent history or analytics (Phase 5),
-mobile communication and apps (6-8). See `docs/ROADMAP.md` (ten phases).
+asked: mobile communication and apps (6-8), production release (9). See `docs/ROADMAP.md` (ten phases).
 
 ## Commands
 
@@ -64,6 +66,28 @@ Run all four before reporting work as done.
 - Keep `config.json`, `AddonConfig` defaults and `config.md` in sync (tested).
 - Timing logic takes an injected `Clock`. Tests use `tests.fakes.FakeClock`
   and `FakeTimerFactory` and never `sleep()`.
+- Analytics follow the measurement contract in `docs/ANALYTICS.md`; change
+  the document first. Analytics only observe: the controller reports to its
+  `SessionObserver` after detection has handled an event, and the dispatcher
+  reports deliveries (never text). Analytics never feed back into detection,
+  interventions or scheduling, and their failures are logged, never raised.
+- `core/storage.py` is the only module that touches files (a test enforces
+  it). All SQLite access runs on the profile's storage `Worker`, never on
+  the UI thread; the UI waits for reads with a timeout. Both stores are
+  opt-in, per profile, under `user_files/profiles/<salted key>/`.
+- Analytics and timing writes capture a write generation; opting out,
+  deleting and resetting bump it so queued writes are dropped. User actions
+  (export, delete, reset) go through `ProfileData._action`, which logs the
+  outcome; a timeout means "still running", never "failed". Export writes
+  exactly the path from the save dialog (never rename it).
+- Build packages with `tools/package_addon.py` (allowlist); never zip the
+  folder by hand. With a symlinked dev install, `anki_bully/user_files`
+  holds real user data.
+- Every `DistractionKind` needs analytics columns (and a schema migration).
+  Bump `ANALYTICS_SCHEMA_VERSION` / `TIMINGS_SCHEMA_VERSION` and add a
+  `migrations` entry for any schema change; never modify a newer database.
+- Tests get a temporary add-ons folder and inline storage from
+  `tests/conftest.py`; never point a test at the repository's `user_files`.
 - Hook callbacks live on `ReviewSessionController`. Register and remove them
   only in `integration/addon.py` (`_register_hooks`/`_unregister_hooks`), and
   update the hook table in `docs/ARCHITECTURE.md` plus
@@ -142,7 +166,9 @@ Run all four before reporting work as done.
   (`test_logs_contain_no_card_ids`).
 - Focus detection may only ask whether *Anki* is the active application.
   Never read other applications' names, window titles or URLs.
-- The adaptive timing history is bare durations in memory only. It is
+- The adaptive timing history is bare durations, in memory unless the user
+  turns on `persist_adaptive_history` (then saved per profile; turning it
+  off deletes the saved copy). The in-memory copy is
   cleared on profile close and when disabled.
 - No network calls except to explicitly paired local companion devices (a
   future phase). No mandatory cloud services, and no telemetry.

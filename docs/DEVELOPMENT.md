@@ -72,6 +72,35 @@ QT_QPA_PLATFORM=offscreen uv run -p 3.13 --no-project python \
 Headless runs check behavior, not appearance or sound. Offscreen Qt has no
 system tray, and the driver keeps speech at volume 0.
 
+`tools/headless/run_phase5.py` (same arguments, plus an optional folder for
+PNG renders) covers local data. It does the following, all with the add-on
+*copied* into the throwaway base, so its `user_files` live there too:
+1. Turns on analytics and remembered timings.
+2. Reviews scratch notes in the throwaway collection, waiting long enough
+   to trigger inactivity and a message.
+3. Checks the saved record: complete, reconciled, attempts, incident,
+   confirmed delivery.
+4. Opens the Focus Report from the menu, in light and dark themes.
+5. Checks the settings "Your data" tab.
+6. Restores timings after closing the profile data.
+7. Deletes analytics and resets timings, checking the files are gone.
+8. Scans the stored bytes for the profile name and the note text.
+
+A fresh base can show a first-run dialog. The driver closes it, because
+while any Anki window is in front, Anki Bully rightly pauses detection.
+
+### Tests and your own data
+
+`tests/conftest.py` gives every test a temporary add-ons folder, runs
+storage inline (no thread) and fixes "today" to a known date. It also fails
+any test that changes the repository's `anki_bully/user_files`. When the
+add-on is symlinked into Anki for development, that folder holds *your*
+analytics. Tests that need a real thread (`tests/test_profile_data.py`)
+synchronise through the worker's `call()`, never `sleep()`.
+
+To look at the Focus Report without Anki, render it offscreen with
+synthetic data, as `tests/test_report_qt.py` does.
+
 ## Loading the add-on into Anki (macOS)
 
 Anki loads add-ons from `~/Library/Application Support/Anki2/addons21/`. You
@@ -265,7 +294,7 @@ and the rest behavior that headless tests also cover.
 
 | # | Do this | Expect |
 |---|---|---|
-| 51 | **Tools → Anki Bully → Settings…** | One window titled "Anki Bully Settings", with Personality / Detection / Alerts / Privacy tabs and "Enable Anki Bully" at the top. Choosing Settings again brings the same window forward, and never opens a second. |
+| 51 | **Tools → Anki Bully → Settings…** | One window titled "Anki Bully Settings", with Personality / Detection / Alerts / Your data / Privacy tabs and "Enable Anki Bully" at the top. Choosing Settings again brings the same window forward, and never opens a second. |
 | 52 | Switch Anki to dark mode (Preferences → Appearance), then reopen the window | It matches Anki's theme in both modes: readable text, no white boxes, no fixed colors. |
 | 53 | Resize the window small and large; use **Tab**, the arrow keys and **Alt/⌥**+underlined letters | Tabs scroll rather than clip. Every control is reachable from the keyboard, and **Enter** saves. |
 | 54 | Personality tab: pick each personality and use **Show more**; switch between Inactivity and Switching away | The examples change to that personality's messages. Ruthless shows "Warning: Contains profanity…". Friendly is selected by default. |
@@ -289,19 +318,56 @@ and the rest behavior that headless tests also cover.
 | 72 | Hover over "Learn my pace automatically", the cooldown and the OS notifications option | Tooltips give the details (the adaptive algorithm, cooldown recovery, "Experimental"). With VoiceOver on, the same text is read as the control's description. |
 | 73 | Look at the tab bar in light and dark mode, with the window active and inactive | The selected tab is clearly distinguishable (macOS: the highlighted segment). There's a small gap between "Enable Anki Bully" and the tabs. |
 
+### Phase 5: focus analytics and remembered timings
+
+Start with both features off (the default). Rows 74–75 check that nothing
+is stored; the rest need them on (Settings → Your data, then Save).
+
+| # | Do this | Expect |
+|---|---|---|
+| 74 | With both off, review for a few minutes, then quit Anki | The add-on's `user_files` folder contains only `README.txt`. **Tools → Anki Bully → Focus Report…** says "Focus analytics are off" and offers Settings. |
+| 75 | Settings → **Your data** | Both checkboxes are unchecked. "Where it's stored" says nothing is stored. Each checkbox has a tooltip (and VoiceOver description) saying what is saved. |
+| 76 | Turn on **Save focus analytics**, Save, review ~10 cards; leave Anki for 20 s once, and once just look at a card for longer than the threshold | Focus Report → Today: 1 session, study time ≈ the session minus any break, 1–2 distraction incidents, review attempts = cards graded, messages delivered ≥ 1. The study-trend chart isn't shown for Today. |
+| 77 | Switch periods with the mouse and the keyboard (Tab to the period bar, then the arrow keys; on Windows/Linux also Alt+underlined letter) | Each period updates. Rates show "—" with "Needs 5 minutes of study time" until you have 5 minutes. Comparisons appear only with ≥ 15 min in both periods. |
+| 78 | Last 7 days: hover over a bar; then click the chart and use ← / → | A tooltip and the line under the chart give that day's estimated focus, detected distraction and incidents. With VoiceOver, the chart is announced with a summary. |
+| 79 | Look at the report in light and dark mode (Preferences → Appearance), active and in the background | Text is readable; focus bars use the system accent color; distraction bars are hatched in the text color. No white boxes or fixed colors. |
+| 80 | Shrink the report to its minimum, and open it on a small screen | Tiles reflow to two (or one) columns; **More below ↓** appears and scrolls; nothing scrolls sideways; the window fits the screen. |
+| 81 | During a review, save a detection setting (e.g. the threshold), keep reviewing, then leave review | Still one session for that review. A distraction that was going on when you saved isn't counted twice. |
+| 82 | Start a 1-minute break during a review | The report's subtitle mentions the break time. Nothing is detected during it. |
+| 83 | Force-quit Anki during a review (⌘⌥⎋) after at least a minute, then reopen and open the report | The session appears, counted up to its last save (≤ 1 min missing), and the subtitle says one session ended unexpectedly. |
+| 84 | Settings → Your data → turn analytics **off**, Save; review again | Nothing new is recorded (the files don't change). The report shows a banner: analytics are off, this is saved data. |
+| 85 | **Export CSV…** (from the report or Settings), into Downloads or Documents | A CSV with one row per session and the columns in ANALYTICS.md, at exactly the name you chose (".csv" added by the dialog). It contains no card text, deck names, IDs or message text. The status says "Exported N sessions"; if macOS asks for permission first, it says it's still saving, then the file appears. The add-on log has an "Exported … to a CSV file" line. Cancelling clears the status line. |
+| 86 | **Delete focus data…**, cancel once, then confirm | Cancel changes nothing. Confirming removes `analytics.sqlite3` and any `-journal` / `-wal` / `-shm` file from the folder shown in Settings; the report is empty. |
+| 87 | Turn on **Remember learned timings**, Save; review ≥ 20 cards; note Settings → Your data ("Questions: learned …"); quit and reopen Anki | The same learning progress is shown after the restart, and inactivity uses the learned thresholds straight away. |
+| 88 | **Reset learned timings…** | The progress returns to "0 of 20"; `timings.sqlite3` is gone; analytics are unaffected. |
+| 89 | Turn remembering **off**, Save | `timings.sqlite3` is deleted; learning continues for this session. |
+| 90 | With both on, switch profile (**File → Switch Profile**) and review in the other profile | Each profile has its own folder under `user_files/profiles/`. Its report and learned timings don't include the other's. The report window closes when you switch. |
+| 91 | Sync with AnkiWeb, and look at the folder names | Nothing from `user_files` is synced (check on a second device). No folder or file name contains your profile name. |
+| 92 | Update the add-on (install the same version again from a `.ankiaddon`) | Your focus data and learned timings are still there. |
+| 93 | Remove the add-on | Its folder, including `user_files`, moves to the Trash. |
+
 Also check that no line contains card text, deck names, card IDs, message
 text or the names of other applications.
 
-## Packaging (manual, for now)
-
-An `.ankiaddon` file is a zip of the add-on folder's *contents*, with no
-top-level folder and no `__pycache__` or `meta.json`:
+## Packaging
 
 ```bash
-cd anki_bully
-zip -r ../anki_bully.ankiaddon . -x '__pycache__/*' '*/__pycache__/*' 'meta.json' 'user_files/*' \
-  && zip ../anki_bully.ankiaddon user_files/README.txt
+python tools/package_addon.py anki_bully.ankiaddon
 ```
+
+The package is a zip of the add-on folder's *contents* (no top-level
+folder), chosen by an allowlist: the Python modules, `config.json`,
+`config.md`, `manifest.json` and `user_files/README.txt`. It never contains
+`meta.json` (your settings and custom messages), anything else in
+`user_files/` (analytics and timing databases, their `-journal` / `-wal` /
+`-shm` side files, `.corrupt` copies, the profile-key salt, profile
+folders), caches or symlinked files. This matters with a symlinked
+development install, where `anki_bully/user_files` holds your real data;
+`tests/test_packaging.py` checks the real folder. The headless drivers copy
+the add-on into their throwaway base the same way.
+
+Git ignores the same local data (and SQLite files, salts and exported
+`anki-bully-focus*.csv` reports anywhere in the checkout).
 
 ## Versioning
 

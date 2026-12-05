@@ -306,7 +306,7 @@ def test_dependent_controls_follow_their_switches(window: SettingsWindow) -> Non
 
 def test_keyboard_access(window: SettingsWindow) -> None:
     tabs = [window._tabs.tabText(i) for i in range(window._tabs.count())]
-    assert tabs == ["&Personality", "&Detection", "&Alerts", "Pri&vacy"]
+    assert tabs == ["&Personality", "&Detection", "&Alerts", "Yo&ur data", "Pri&vacy"]
     buttons = window.dialog.findChildren(qt.QDialogButtonBox)[0]
     save = buttons.button(qt.QDialogButtonBox.StandardButton.Save)
     assert save is not None
@@ -422,6 +422,9 @@ def test_headings_are_bold_and_notes_secondary(window: SettingsWindow) -> None:
         "Switching away",
         "Delivery",
         "Timing",
+        "Focus Report",
+        "Learned timings",
+        "Where it's stored",
     }
     for heading in headings:
         assert heading.font().bold()
@@ -519,3 +522,187 @@ def test_layout_still_works_in_a_dark_palette(app: Any, store: Store) -> None:
         win.close()
     finally:
         app.setPalette(original)
+
+
+# -- Your data tab (Phase 5) -------------------------------------------------------------------
+
+
+class DataRecorder:
+    def __init__(self, stored: bool = True) -> None:
+        from pathlib import Path
+
+        from anki_bully.core.adaptive import TimingHistory
+        from anki_bully.core.report import learning_summary
+        from anki_bully.integration.analytics import DataStatus
+
+        self.calls: list[str] = []
+        self.history = TimingHistory()
+        self.status_value: DataStatus | None = DataStatus(
+            True, False, Path("/data/profile"), stored, False
+        )
+        self._learning = learning_summary
+        self.exported: list[Any] = []
+
+    def hooks(self) -> Any:
+        from anki_bully.integration.addon import DataHooks
+
+        return DataHooks(
+            status=lambda: self.status_value,
+            learning=lambda: self._learning(
+                self.history, adaptive_on=True, fixed_threshold=60.0, saved=False
+            ),
+            open_report=lambda: self.calls.append("report"),
+            export_csv=self._export,
+            delete_analytics=lambda: self._call("delete"),
+            reset_timings=lambda: self._call("reset"),
+        )
+
+    def _call(self, name: str) -> bool:
+        self.calls.append(name)
+        return True
+
+    def _export(self, path: Any) -> int:
+        self.exported.append(path)
+        return 3
+
+
+def _data_window(store: Store, recorder: DataRecorder) -> SettingsWindow:
+    hooks = SettingsHooks(
+        load_config=store.load,
+        save_config=store.save,
+        make_previews=store.make_previews,
+        on_closed=store.on_closed,
+        logger=logging.getLogger("test.qt"),
+        data=recorder.hooks(),
+    )
+    win = SettingsWindow(None, hooks)
+    win.show()
+    return win
+
+
+def test_data_settings_are_opt_in_and_saved_with_the_rest(app: Any, store: Store) -> None:
+    win = _data_window(store, DataRecorder())
+    try:
+        assert not win._analytics.isChecked(), "off by default"
+        assert not win._persist.isChecked(), "off by default"
+        win._analytics.setChecked(True)
+        assert store.saved == [], "applies on Save, like every other setting"
+        win._persist.setChecked(True)
+        assert win.save()
+        assert store.saved[-1]["analytics_enabled"] is True
+        assert store.saved[-1]["persist_adaptive_history"] is True
+        assert store.saved[-1]["future"] == [1, 2]
+    finally:
+        win.close()
+
+
+def test_data_actions_ask_first_and_report_back(
+    app: Any, store: Store, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    from anki_bully.integration import data_actions
+
+    recorder = DataRecorder()
+    answers = iter([False, True, True])
+    monkeypatch.setattr(data_actions, "ask", lambda *_args: next(answers))
+    monkeypatch.setattr(data_actions, "choose_export_path", lambda _parent: tmp_path / "focus")
+    win = _data_window(store, recorder)
+    try:
+        win._delete.click()
+        assert recorder.calls == [], "cancelled"
+        win._delete.click()
+        assert recorder.calls == ["delete"]
+        assert "deleted" in win._status.text()
+        win._reset_timings.click()
+        assert recorder.calls == ["delete", "reset"]
+        win._export.click()
+        assert recorder.exported == [tmp_path / "focus"], "exactly the file the user approved"
+        assert win._status.text() == "Exported 3 sessions to focus."
+        win._open_report.click()
+        assert recorder.calls[-1] == "report"
+    finally:
+        win.close()
+
+
+def test_data_tab_shows_location_and_learning(app: Any, store: Store) -> None:
+    from anki_bully.core.common import ReviewPhase
+
+    recorder = DataRecorder(stored=False)
+    for _ in range(25):
+        recorder.history.add(ReviewPhase.QUESTION, 8.0)
+    win = _data_window(store, recorder)
+    try:
+        assert win._location.text() == "/data/profile"
+        assert not win._export.isEnabled(), "nothing to export yet"
+        assert not win._delete.isEnabled()
+        assert "Questions: learned (25 timings)" in win._learning.text()
+        assert "Answers: 0 of 20 timings" in win._learning.text()
+        recorder.status_value = None
+        win._refresh_data_status()
+        assert "Open a profile" in win._location.text()
+    finally:
+        win.close()
+
+
+def test_data_tab_without_data_hooks_is_inert(window: SettingsWindow) -> None:
+    assert not window._export.isEnabled()
+    assert not window._reset_timings.isEnabled()
+    assert window._location.text() == "Not available."
+
+
+def test_the_save_dialog_adds_the_csv_suffix_itself(
+    app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """The add-on never renames the chosen file (macOS only lets it write that one)."""
+    from anki_bully.integration import data_actions
+
+    def accept(dialog: Any) -> Any:
+        dialog.setOption(qt.QFileDialog.Option.DontUseNativeDialog, True)
+        assert dialog.acceptMode() == qt.QFileDialog.AcceptMode.AcceptSave
+        assert dialog.defaultSuffix() == "csv"
+        dialog.selectFile(str(tmp_path / "my focus"))
+        return qt.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(qt.QFileDialog, "exec", accept)
+    chosen = data_actions._choose_export_path(None)
+    assert chosen == tmp_path / "my focus.csv"
+    monkeypatch.setattr(qt.QFileDialog, "exec", lambda _d: qt.QDialog.DialogCode.Rejected)
+    assert data_actions._choose_export_path(None) is None
+
+
+def test_slow_and_failed_actions_say_so_and_never_leave_stale_messages(
+    app: Any, store: Store, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    from anki_bully.core.storage import StorageError
+    from anki_bully.integration import data_actions
+
+    recorder = DataRecorder()
+    outcomes: list[Any] = [
+        StorageError("can't write the export (PermissionError)"),
+        None,  # still running in the background
+        3,
+    ]
+
+    def export(_path: Any) -> int | None:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(recorder, "_export", export)
+    paths: list[Any] = [tmp_path / "a.csv", tmp_path / "a.csv", None, tmp_path / "a.csv"]
+    monkeypatch.setattr(data_actions, "choose_export_path", lambda _p: paths.pop(0))
+    win = _data_window(store, recorder)
+    try:
+        win._export.click()
+        assert win._status.text() == (
+            "Export failed: can't write the export (PermissionError). "
+            "Details are in the add-on log."
+        )
+        win._export.click()
+        assert win._status.text().startswith("Still saving a.csv."), "slow isn't failed"
+        win._export.click()  # cancelled
+        assert win._status.text() == "", "an earlier result never lingers"
+        win._export.click()
+        assert win._status.text() == "Exported 3 sessions to a.csv."
+    finally:
+        win.close()

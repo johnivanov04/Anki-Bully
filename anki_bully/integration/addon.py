@@ -24,7 +24,17 @@ Two layers of state:
 The adaptive timing history and the break timer live here, at module level,
 so they survive review sessions and config changes within a profile. Both
 are cleared when the profile closes (switching profiles or quitting) and
-when the add-on is disabled. Neither is ever written to disk.
+when the add-on is disabled. The break timer is never written to disk; the
+timing history only if the user turns on ``persist_adaptive_history``.
+
+**Local data (Phase 5).** :class:`~.analytics.ProfileData` belongs to the
+open profile: it records focus analytics (if ``analytics_enabled``) and
+saves/restores learned timings (if ``persist_adaptive_history``). The
+controller reports session events to :data:`_router`, which forwards them
+to the current profile's data; the dispatcher reports deliveries the same
+way. A profile switch closes the old profile's data (saving what's pending)
+before the next profile's is opened, so nothing can be written to the wrong
+profile.
 """
 
 from __future__ import annotations
@@ -34,14 +44,28 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ..core.adaptive import AdaptiveSettings, AdaptiveThresholds, TimingHistory
+from ..core.analytics import DeliveryReport, Observation, RecapShown, ReviewActivity
 from ..core.breaks import BreakTimer
 from ..core.config import AddonConfig, parse_config, requires_tracking_restart
+from ..core.distraction import DistractionEvent
 from ..core.interventions import InterventionEngine, InterventionMemory
 from ..core.messages import MessagePicker, Personality
+from ..core.report import LearningSummary, Period, learning_summary
 from ..core.session import Clock, EndReason, ReviewSessionTracker
+from ..core.storage import StorageError
+from .analytics import (
+    DataStatus,
+    ProfileData,
+    ReportResult,
+    ThreadWorker,
+    WallClock,
+    WorkerFactory,
+    local_now,
+)
 from .delivery import NOTICE_DURATION_MS, QtSpeaker, TrayNotifier, show_tooltip
 from .interventions import InterventionDispatcher
 from .menu import AddonMenu, MenuActions
@@ -68,6 +92,21 @@ class SettingsWindowLike(Protocol):
 
 
 @dataclass(frozen=True)
+class DataHooks:
+    """The settings window's Data tab and the Focus Report: local data actions (Phase 5)."""
+
+    status: Callable[[], DataStatus | None]
+    """``None`` when no profile is open."""
+    learning: Callable[[], LearningSummary]
+    open_report: Callable[[], None]
+    export_csv: Callable[[Path], int | None]
+    """Sessions written, or ``None`` while it continues in the background. Raises on failure."""
+    delete_analytics: Callable[[], bool]
+    """``False`` while it continues in the background. Raises on failure."""
+    reset_timings: Callable[[], bool]
+
+
+@dataclass(frozen=True)
 class SettingsHooks:
     """What the settings window gets from this module."""
 
@@ -77,15 +116,46 @@ class SettingsHooks:
     """Builds the preview service; the argument is the widget notices appear over."""
     on_closed: Callable[[], None]
     logger: logging.Logger
+    data: DataHooks | None = None
+
+
+@dataclass(frozen=True)
+class ReportHooks:
+    """What the Focus Report window gets from this module."""
+
+    load_report: Callable[[Period], ReportResult]
+    data: DataHooks
+    open_settings: Callable[[], None]
+    on_closed: Callable[[], None]
+    logger: logging.Logger
+
+
+class ReportWindowLike(Protocol):
+    @property
+    def is_open(self) -> bool: ...
+
+    def show(self) -> None: ...
+
+    def bring_to_front(self) -> None: ...
+
+    def close(self) -> None: ...
 
 
 WindowFactory = Callable[[Any, SettingsHooks], SettingsWindowLike]
+ReportFactory = Callable[[Any, ReportHooks], ReportWindowLike]
 
 
 def _default_window_factory(parent: Any, hooks: SettingsHooks) -> SettingsWindowLike:
     from .settings_dialog import SettingsWindow  # needs real Qt; imported only in Anki
 
     window: SettingsWindowLike = SettingsWindow(parent, hooks)
+    return window
+
+
+def _default_report_factory(parent: Any, hooks: ReportHooks) -> ReportWindowLike:
+    from .report_window import ReportWindow  # needs real Qt; imported only in Anki
+
+    window: ReportWindowLike = ReportWindow(parent, hooks)
     return window
 
 
@@ -105,11 +175,18 @@ _speaker: QtSpeaker | None = None
 _tray: TrayNotifier | None = None
 _settings_window: SettingsWindowLike | None = None
 _window_factory: WindowFactory = _default_window_factory
+_report_window: ReportWindowLike | None = None
+_report_factory: ReportFactory = _default_report_factory
+_profile_data: ProfileData | None = None
+"""The open profile's local data (analytics, saved timings), if a profile is open."""
+_worker_factory: WorkerFactory = ThreadWorker
+"""Tests swap in an inline worker."""
+_wall_clock: WallClock = local_now
 _disconnect_app_signal: Callable[[], None] | None = None
 _next_session_id = 1
 """Keeps session numbers unique in the log across reconfiguration."""
 _history = TimingHistory()
-"""Adaptive timing history for the current profile (in memory only)."""
+"""Adaptive timing history for the current profile (saved only if the user opts in)."""
 _breaks = BreakTimer()
 """Intentional break in progress, if any (in memory only)."""
 _intervention_memory = InterventionMemory()
@@ -141,6 +218,7 @@ def setup(mw: AnkiQt, module: str, *, clock: Clock = time.monotonic) -> AddonCon
         mw,
         MenuActions(
             open_settings=open_settings,
+            open_report=open_report,
             is_enabled=is_enabled,
             set_enabled=set_enabled,
             start_break=start_break,
@@ -162,7 +240,9 @@ def teardown(reason: EndReason = EndReason.RECONFIGURED) -> None:
     """
     global _menu, _speaker, _tray, _active_config, _context
     _close_settings_window()
+    _close_report_window()
     _teardown_tracking(reason)
+    _close_profile_data()
     menu, _menu = _menu, None
     if menu is not None:
         menu.remove()
@@ -254,6 +334,7 @@ def open_settings() -> None:
         make_previews=_make_previews,
         on_closed=_on_settings_closed,
         logger=_context.logger,
+        data=_data_hooks(),
     )
     _settings_window = _window_factory(_context.mw, hooks)
     _settings_window.show()
@@ -261,6 +342,72 @@ def open_settings() -> None:
 
 def settings_window() -> SettingsWindowLike | None:
     return _settings_window
+
+
+def open_report() -> None:
+    """Show the Focus Report, or bring the one already open to the front."""
+    global _report_window
+    if _context is None:
+        return
+    window = _report_window
+    if window is not None and window.is_open:
+        window.bring_to_front()
+        return
+    hooks = ReportHooks(
+        load_report=_load_report,
+        data=_data_hooks(),
+        open_settings=open_settings,
+        on_closed=_on_report_closed,
+        logger=_context.logger,
+    )
+    _report_window = _report_factory(_context.mw, hooks)
+    _report_window.show()
+
+
+def report_window() -> ReportWindowLike | None:
+    return _report_window
+
+
+def profile_data() -> ProfileData | None:
+    """The open profile's local data, if any (created on demand)."""
+    return _current_profile_data()
+
+
+def data_status() -> DataStatus | None:
+    data = _current_profile_data()
+    return data.status() if data is not None else None
+
+
+def learning_status() -> LearningSummary:
+    config = _active_config or AddonConfig()
+    return learning_summary(
+        _history,
+        adaptive_on=config.enabled and config.adaptive_inactivity,
+        fixed_threshold=config.inactivity_threshold_seconds,
+        saved=config.enabled and config.persist_adaptive_history,
+    )
+
+
+def export_analytics(target: Path) -> int | None:
+    data = _current_profile_data()
+    if data is None:
+        raise StorageError("no profile is open")
+    return data.export_csv(target)
+
+
+def delete_analytics() -> bool:
+    data = _current_profile_data()
+    if data is None:
+        raise StorageError("no profile is open")
+    return data.delete_analytics()
+
+
+def reset_learned_timings() -> bool:
+    data = _current_profile_data()
+    if data is not None:
+        return data.reset_timings()
+    _history.clear()
+    return True
 
 
 def active_controller() -> ReviewSessionController | None:
@@ -299,11 +446,21 @@ def _install(config: AddonConfig) -> None:
     if _speaker is not None:
         _speaker.volume = config.voice_volume
     if not config.enabled:
+        data = _profile_data
+        if data is not None:
+            # Opt-outs saved together with switching off apply first, so closing makes
+            # no final save the user just declined (a new record, or timings).
+            data.configure(
+                collect=data.collecting and config.analytics_enabled,
+                persist=data.persisting and config.persist_adaptive_history,
+            )
+        _close_profile_data()  # ends a record left by the restart; stops all saving
         _history.clear()  # nothing tracks profile changes while disabled
         _breaks.end()
         _intervention_memory.reset()
         logger.info("Review session tracking disabled by configuration.")
         return
+    _apply_data_settings(config)
 
     app = mw.app
 
@@ -343,6 +500,7 @@ def _install(config: AddonConfig) -> None:
         breaks=_breaks,
         interventions=_build_interventions(config),
         show_notice=show_notice,
+        observer=_router,
     )
     _register_hooks(controller)
     app.applicationStateChanged.connect(controller.on_app_state_changed)
@@ -363,6 +521,8 @@ def _install(config: AddonConfig) -> None:
         config.focus_loss_grace_seconds,
     )
     controller.resume_if_reviewing()
+    if _profile_data is not None:
+        _profile_data.finish_pending_restart()
 
 
 def _app_is_active() -> bool:
@@ -425,6 +585,7 @@ def _build_interventions(config: AddonConfig) -> InterventionDispatcher | None:
         speaker=_speaker if settings.voice else None,
         is_app_active=_app_is_active,
         audio_playing=_card_audio_playing,
+        on_delivery=_router.delivery,
     )
 
 
@@ -456,6 +617,7 @@ def apply_config(raw: dict[str, Any] | None, *, from_settings_window: bool = Fal
     elif old is not None and _controller is not None and not requires_tracking_restart(old, config):
         _set_active_config(config)
         _controller.replace_interventions(_build_interventions(config))
+        _apply_data_settings(config)
         logger.info("Configuration updated; applied without restarting the review session.")
     else:
         logger.info("Configuration updated (enabled=%s).", config.enabled)
@@ -497,6 +659,150 @@ def _make_previews(parent: Any) -> PreviewService:
     )
 
 
+# -- Local data (Phase 5) ---------------------------------------------------------------------
+
+
+class _Router:
+    """The controller's :class:`~.session_controller.SessionObserver` and the dispatcher's
+    delivery listener: forwards to the open profile's data (if any)."""
+
+    def session_started(self, observation: Observation) -> None:
+        if (data := _current_profile_data()) is not None:
+            data.session_started(observation)
+
+    def observe(self, observation: Observation) -> None:
+        if _profile_data is not None:  # every tick: no profile lookup
+            _profile_data.observe(observation)
+
+    def distraction(self, event: DistractionEvent) -> None:
+        if _profile_data is not None:
+            _profile_data.distraction(event)
+
+    def review_activity(self, activity: ReviewActivity) -> None:
+        if _profile_data is not None:
+            _profile_data.review_activity(activity)
+
+    def app_activated(self) -> None:
+        if _profile_data is not None:
+            _profile_data.app_activated()
+
+    def break_started(self) -> None:
+        if _profile_data is not None:
+            _profile_data.break_started()
+
+    def session_ended(self, reason: EndReason) -> None:
+        if _profile_data is not None:
+            _profile_data.session_ended(reason)
+
+    def profile_opened(self) -> None:
+        _current_profile_data()  # opens the new profile's data and restores its timings
+
+    def profile_closing(self) -> None:
+        _close_report_window()  # it shows this profile's data
+        _close_profile_data()
+
+    def delivery(self, report: DeliveryReport | RecapShown) -> None:
+        data = _profile_data
+        if data is None:
+            return
+        if isinstance(report, DeliveryReport):
+            data.delivery(report)
+        else:
+            data.recap_shown(report)
+
+
+_router = _Router()
+
+
+def _profile_name() -> str | None:
+    assert _context is not None
+    pm = getattr(_context.mw, "pm", None)
+    name = getattr(pm, "name", None)
+    return name if isinstance(name, str) and name else None
+
+
+def _current_profile_data() -> ProfileData | None:
+    """The open profile's data, (re)opened if the profile changed since last time."""
+    global _profile_data
+    if _context is None:
+        return None
+    name = _profile_name()
+    data = _profile_data
+    if data is not None and data.profile_name == name:
+        return data
+    _close_profile_data()
+    if name is None:
+        return None
+    try:
+        user_files = Path(_context.mw.addonManager.addonsFolder(_context.module)) / "user_files"
+    except Exception as exc:
+        _context.logger.warning("No folder for local data (%s).", type(exc).__name__)
+        return None
+    data = ProfileData(
+        user_files=user_files,
+        profile_name=name,
+        history=_history,
+        clock=_context.clock,
+        logger=_context.logger,
+        wall_clock=_wall_clock,
+        worker_factory=_worker_factory,
+    )
+    _profile_data = data
+    _configure_data(data, _active_config)
+    return data
+
+
+def _configure_data(data: ProfileData, config: AddonConfig | None) -> None:
+    enabled = config is not None and config.enabled
+    data.configure(
+        collect=enabled and config is not None and config.analytics_enabled,
+        persist=enabled and config is not None and config.persist_adaptive_history,
+    )
+
+
+def _apply_data_settings(config: AddonConfig) -> None:
+    data = _current_profile_data()
+    if data is not None:
+        _configure_data(data, config)
+
+
+def _close_profile_data() -> None:
+    global _profile_data
+    data, _profile_data = _profile_data, None
+    if data is not None:
+        data.close()
+
+
+def _load_report(period: Period) -> ReportResult:
+    data = _current_profile_data()
+    if data is None:
+        return ReportResult(None, "Open a profile to see its Focus Report.")
+    return data.load_report(period)
+
+
+def _data_hooks() -> DataHooks:
+    return DataHooks(
+        status=data_status,
+        learning=learning_status,
+        open_report=open_report,
+        export_csv=export_analytics,
+        delete_analytics=delete_analytics,
+        reset_timings=reset_learned_timings,
+    )
+
+
+def _on_report_closed() -> None:
+    global _report_window
+    _report_window = None
+
+
+def _close_report_window() -> None:
+    global _report_window
+    window, _report_window = _report_window, None
+    if window is not None and window.is_open:
+        window.close()
+
+
 def _on_settings_closed() -> None:
     """The window closed: hide a tray icon shown only for a preview."""
     global _settings_window
@@ -530,6 +836,7 @@ def _register_hooks(controller: ReviewSessionController) -> None:
     gui_hooks.reviewer_did_answer_card.append(controller.on_answer_card)
     gui_hooks.reviewer_will_end.append(controller.on_reviewer_will_end)
     gui_hooks.profile_will_close.append(controller.on_profile_will_close)
+    gui_hooks.profile_did_open.append(controller.on_profile_did_open)
 
 
 def _unregister_hooks(controller: ReviewSessionController) -> None:
@@ -541,3 +848,4 @@ def _unregister_hooks(controller: ReviewSessionController) -> None:
     gui_hooks.reviewer_did_answer_card.remove(controller.on_answer_card)
     gui_hooks.reviewer_will_end.remove(controller.on_reviewer_will_end)
     gui_hooks.profile_will_close.remove(controller.on_profile_will_close)
+    gui_hooks.profile_did_open.remove(controller.on_profile_did_open)

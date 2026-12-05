@@ -50,7 +50,6 @@ from aqt.qt import (
     QMessageBox,
     QPushButton,
     QRadioButton,
-    QScrollArea,
     QSizePolicy,
     QSlider,
     QStyle,
@@ -71,6 +70,34 @@ from ..core.settings import (
     MessagePreview,
     SettingsSession,
 )
+from .layout import (
+    MORE_BELOW_TEXT,
+    NOTE_SCALE,
+    PAGE_MARGINS,
+    SCREEN_FRACTION,
+    SECTION_GAP,
+    SPACING,
+    apply_size,
+    escape,
+    fit_size,
+    scroll_with_more,
+)
+from .layout import heading_font as _heading_font
+from .layout import note_font as _note_font
+from .layout import page as _layout_page
+from .layout import section as _layout_section
+from .layout import set_tip as _set_tip
+
+__all__ = [
+    "MORE_BELOW_TEXT",
+    "NOTE_SCALE",
+    "PAGE_MARGINS",
+    "SCREEN_FRACTION",
+    "SECTION_GAP",
+    "SPACING",
+    "SettingsWindow",
+    "fit_size",
+]
 
 if TYPE_CHECKING:
     from .addon import SettingsHooks
@@ -85,18 +112,8 @@ NEW_MESSAGE_TEXT = "New message"
 
 PREFERRED_SIZE = (600, 580)
 MINIMUM_SIZE = (420, 340)
-SCREEN_FRACTION = (0.9, 0.85)
-"""Never start larger than this share of the screen's available area."""
-SPACING = 6
-"""Between controls within a section."""
-SECTION_GAP = 14
-"""Before each section heading."""
 SWITCH_GAP = 8
 """Between the master switch (and any banners) and the tabs."""
-PAGE_MARGINS = (12, 10, 12, 8)
-NOTE_SCALE = 0.92
-"""Descriptions are this much smaller than the dialog font (never a color change)."""
-MORE_BELOW_TEXT = "More below ↓"
 
 ADAPTIVE_NOTE = (
     "Automatically learns how long you usually spend on questions and answers. Until "
@@ -105,21 +122,9 @@ ADAPTIVE_NOTE = (
 ADAPTIVE_DETAILS = (
     "Separately for questions and answers: median plus 3 times the scaled MAD of your last 100 "
     "clean timings, kept between 25 and 180 seconds. 20 timings are needed per side. "
-    "Timings stay in memory and start over when Anki restarts or you switch profiles."
+    "Timings start over when Anki restarts or you switch profiles, unless "
+    '"Remember learned timings" is on (Data tab).'
 )
-
-
-def fit_size(
-    preferred: tuple[int, int], minimum: tuple[int, int], available: tuple[int, int]
-) -> tuple[tuple[int, int], tuple[int, int]]:
-    """Start size and minimum size that fit the screen's available area."""
-    max_w = int(available[0] * SCREEN_FRACTION[0])
-    max_h = int(available[1] * SCREEN_FRACTION[1])
-    min_w, min_h = min(minimum[0], max_w), min(minimum[1], max_h)
-    return (
-        (max(min_w, min(preferred[0], max_w)), max(min_h, min(preferred[1], max_h))),
-        (min_w, min_h),
-    )
 
 
 class SettingsWindow:
@@ -142,11 +147,8 @@ class SettingsWindow:
         dialog.finished.connect(self._on_finished)
         self._previews = hooks.make_previews(dialog)
 
-        self._heading_font = QFont(dialog.font())
-        self._heading_font.setBold(True)
-        self._note_font = QFont(dialog.font())
-        if self._note_font.pointSizeF() > 0:
-            self._note_font.setPointSizeF(self._note_font.pointSizeF() * NOTE_SCALE)
+        self._heading_font: QFont = _heading_font(dialog)
+        self._note_font: QFont = _note_font(dialog)
         style = dialog.style()
         self._indent = (
             style.pixelMetric(QStyle.PixelMetric.PM_IndicatorWidth)
@@ -191,6 +193,7 @@ class SettingsWindow:
         self._tabs.addTab(self._scroll(self._personality_tab()), "&Personality")
         self._tabs.addTab(self._scroll(self._detection_tab()), "&Detection")
         self._tabs.addTab(self._scroll(self._alerts_tab()), "&Alerts")
+        self._tabs.addTab(self._scroll(self._data_tab()), "Yo&ur data")
         self._tabs.addTab(self._scroll(self._privacy_tab()), "Pri&vacy")
         layout.addWidget(self._tabs, 1)
 
@@ -569,6 +572,140 @@ class SettingsWindow:
         layout.addStretch(1)
         return page
 
+    def _data_tab(self) -> QWidget:
+        page, layout = self._page()
+        body = self._section(layout, "Focus Report", first=True)
+        self._analytics = QCheckBox("Save &focus analytics on this computer")
+        analytics_details = (
+            "Off by default. Saves per-session totals for this profile: time, estimated "
+            "focus, detected distractions, review counts and how soon you resumed after a "
+            "message. Never card content, deck names, card IDs or message text. Turning "
+            "it off stops recording at once; saved data stays until you delete it."
+        )
+        self._tip(self._analytics, analytics_details)
+        self._analytics.toggled.connect(lambda on: self._set(analytics_enabled=on))
+        body.addWidget(self._analytics)
+        body.addWidget(
+            self._note(
+                "Off by default. Session totals only, for this profile.",
+                analytics_details,
+                indent=True,
+            )
+        )
+        actions = QGridLayout()  # two per row, so the tab fits the narrowest window
+        actions.setHorizontalSpacing(SPACING)
+        actions.setVerticalSpacing(SPACING)
+        self._open_report = QPushButton("&Open Focus Report")
+        self._open_report.clicked.connect(lambda _checked=False: self._run_data("report"))
+        self._export = QPushButton("E&xport CSV…")
+        self._tip(self._export, "Save every recorded session of this profile as a CSV file.")
+        self._export.clicked.connect(lambda _checked=False: self._run_data("export"))
+        self._delete = QPushButton("De&lete focus data…")
+        self._tip(
+            self._delete,
+            "Deletes this profile's saved analytics from this computer, after asking.",
+        )
+        self._delete.clicked.connect(lambda _checked=False: self._run_data("delete"))
+        for index, push in enumerate((self._open_report, self._export, self._delete)):
+            actions.addWidget(push, index // 2, index % 2)
+        actions.setColumnStretch(2, 1)
+        body.addLayout(actions)
+
+        body = self._section(layout, "Learned timings")
+        self._persist = QCheckBox("Remember learned &timings between sessions")
+        persist_details = (
+            "Off by default. Keeps the question and answer timings used for adaptive "
+            "detection (bare durations, nothing else) when Anki restarts. Off: they stay in "
+            "memory and start over. Turning it off deletes the saved copy."
+        )
+        self._tip(self._persist, persist_details)
+        self._persist.toggled.connect(lambda on: self._set(persist_adaptive_history=on))
+        body.addWidget(self._persist)
+        body.addWidget(
+            self._note("Off by default. Independent of analytics.", persist_details, indent=True)
+        )
+        self._learning = self._note("")
+        self._learning.setAccessibleName("Learning progress")
+        body.addWidget(self._learning)
+        reset_row = QHBoxLayout()
+        self._reset_timings = QPushButton("Re&set learned timings…")
+        self._tip(
+            self._reset_timings,
+            "Forgets what was learned (in memory and on disk). Applies immediately.",
+        )
+        self._reset_timings.clicked.connect(lambda _checked=False: self._run_data("reset"))
+        reset_row.addWidget(self._reset_timings)
+        reset_row.addStretch(1)
+        body.addLayout(reset_row)
+
+        body = self._section(layout, "Where it's stored")
+        self._location = self._note("")
+        self._location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._location.setAccessibleName("Storage location")
+        body.addWidget(self._location)
+        body.addWidget(
+            self._note(
+                "In this add-on's folder, never in your collection, and never synced. "
+                "Removing the add-on moves it to the Trash with the add-on.",
+                "Anki keeps the add-on's user_files folder when the add-on updates and "
+                "doesn't sync it. Your computer's own backups (Time Machine, etc.) may "
+                "include it.",
+            )
+        )
+        layout.addStretch(1)
+        self._refresh_data_status()
+        return page
+
+    def _run_data(self, action: str) -> None:
+        from . import data_actions
+
+        data = self._hooks.data
+        if data is None:
+            return
+        if action == "report":
+            data.open_report()
+            return
+        if action == "export":
+            message = data_actions.export_csv(self._dialog, data)
+        elif action == "delete":
+            message = data_actions.delete_analytics(self._dialog, data)
+        else:
+            message = data_actions.reset_timings(self._dialog, data)
+        self._show_status(message)  # also clears an earlier result when cancelled
+        self._refresh_data_status()
+
+    def _refresh_data_status(self) -> None:
+        data = self._hooks.data
+        available = data is not None
+        for push in (self._open_report, self._export, self._delete, self._reset_timings):
+            push.setEnabled(available)
+        if data is None:
+            self._learning.setText("")
+            self._location.setText("Not available.")
+            return
+        learning = data.learning()
+        parts = []
+        for phase in learning.phases:
+            name = "Questions" if phase.phase.value == "question" else "Answers"
+            if phase.learned:
+                parts.append(f"{name}: learned ({phase.samples} timings)")
+            else:
+                parts.append(f"{name}: {phase.samples} of {phase.needed} timings")
+        self._learning.setText("; ".join(parts) + ".")
+        status = data.status()
+        if status is None:
+            self._location.setText("Open a profile to see where its data is stored.")
+            self._export.setEnabled(False)
+            self._delete.setEnabled(False)
+        elif status.location is None:
+            self._location.setText("Nothing is stored for this profile.")
+            self._export.setEnabled(False)
+            self._delete.setEnabled(False)
+        else:
+            self._location.setText(str(status.location))
+            self._export.setEnabled(status.analytics_stored)
+            self._delete.setEnabled(status.analytics_stored)
+
     def _privacy_tab(self) -> QWidget:
         page, layout = self._page()
         layout.addWidget(self._note("In short: Anki Bully runs entirely on your computer."))
@@ -631,6 +768,8 @@ class SettingsWindow:
             self._reminders.setChecked(d.persistent_reminders)
             self._interval.setValue(d.reminder_interval_seconds)
             self._escalation.setChecked(d.escalation)
+            self._analytics.setChecked(d.analytics_enabled)
+            self._persist.setChecked(d.persist_adaptive_history)
             self._refresh_custom_list()
         finally:
             self._updating = False
@@ -759,36 +898,16 @@ class SettingsWindow:
     # -- Layout helpers ------------------------------------------------------------------------
 
     def _apply_size(self) -> None:
-        screen = self._dialog.screen()
-        if screen is None:
-            size, minimum = PREFERRED_SIZE, MINIMUM_SIZE
-        else:
-            area = screen.availableGeometry()
-            size, minimum = fit_size(PREFERRED_SIZE, MINIMUM_SIZE, (area.width(), area.height()))
-        self._dialog.setMinimumSize(*minimum)
-        self._dialog.resize(*size)
+        apply_size(self._dialog, PREFERRED_SIZE, MINIMUM_SIZE)
 
     def _page(self) -> tuple[QWidget, QVBoxLayout]:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(*PAGE_MARGINS)
-        layout.setSpacing(SPACING)
-        return page, layout
+        return _layout_page()
 
     def _section(
         self, layout: QVBoxLayout, title: str, *, first: bool = False, stretch: int = 0
     ) -> QVBoxLayout:
         """A bold heading followed by the section's controls (no group-box padding)."""
-        if not first:
-            layout.addSpacing(SECTION_GAP - SPACING)
-        heading = QLabel(title)
-        heading.setFont(self._heading_font)
-        heading.setAccessibleName(f"{title} section")
-        layout.addWidget(heading)
-        body = QVBoxLayout()
-        body.setSpacing(SPACING)
-        layout.addLayout(body, stretch)
-        return body
+        return _layout_section(layout, title, self._heading_font, first=first, stretch=stretch)
 
     def _form(self, body: QVBoxLayout) -> QFormLayout:
         form = QFormLayout()
@@ -813,8 +932,7 @@ class SettingsWindow:
     @staticmethod
     def _tip(widget: QWidget, text: str) -> None:
         """Hover help that screen readers also get."""
-        widget.setToolTip(text)
-        widget.setAccessibleDescription(text)
+        _set_tip(widget, text)
 
     def _show_status(self, text: str) -> None:
         self._status.setText(text)
@@ -849,36 +967,11 @@ class SettingsWindow:
 
     def _scroll(self, page: QWidget) -> QWidget:
         """A vertically scrolling tab with a "More below" button while content is clipped."""
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QScrollArea.Shape.NoFrame)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        area.setWidget(page)
-        more = QToolButton()
-        more.setText(MORE_BELOW_TEXT)
-        more.setAutoRaise(True)
-        more.setFont(self._note_font)
-        more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self._tip(more, "More settings below. Click or scroll to see them.")
-        container = QWidget()
-        column = QVBoxLayout(container)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(0)
-        column.addWidget(area, 1)
-        column.addWidget(more, 0, Qt.AlignmentFlag.AlignHCenter)
-        bar = area.verticalScrollBar()
-        if bar is not None:
-
-            def update() -> None:
-                more.setVisible(bar.maximum() > 0 and bar.value() < bar.maximum())
-
-            bar.rangeChanged.connect(lambda _low, _high: update())
-            bar.valueChanged.connect(lambda _value: update())
-            more.clicked.connect(lambda _checked=False: bar.setValue(bar.value() + bar.pageStep()))
-            update()
+        container, more = scroll_with_more(
+            page, self._note_font, "More settings below. Click or scroll to see them."
+        )
         self._more_buttons.append(more)
         return container
 
 
-def _escape(text: str) -> str:
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+_escape = escape

@@ -8,7 +8,10 @@ callables, so tests can drive it with fakes.
 
 It also owns intentional breaks (started from the Tools menu) and forwards
 distraction events and lifecycle changes to the optional
-:class:`~.interventions.InterventionDispatcher`.
+:class:`~.interventions.InterventionDispatcher`, and session events to an
+optional :class:`SessionObserver` (local analytics, saved learned timings).
+Observers can't affect detection or interventions: they only receive
+copies of what happened, and their failures are logged and ignored.
 
 Logging is content-free: session/incident numbers, durations, counts,
 thresholds and phases only.
@@ -16,11 +19,13 @@ thresholds and phases only.
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from ..core.adaptive import ObservationResult, ThresholdSource
+from ..core.analytics import Observation, ReviewActivity
 from ..core.breaks import BreakTimer
 from ..core.common import TIMED_PHASES, ReviewPhase
 from ..core.distraction import DistractionEvent, DistractionKind
@@ -56,6 +61,21 @@ DistractionListener = Callable[[DistractionEvent], None]
 """Receives every distraction signal. Act only on ``event.new_incident`` to avoid double-acting."""
 
 
+class SessionObserver(Protocol):
+    """Receives review-session events after detection has handled them (Phase 5)."""
+
+    def session_started(self, observation: Observation) -> None: ...
+    def observe(self, observation: Observation) -> None: ...
+    def distraction(self, event: DistractionEvent) -> None: ...
+    def review_activity(self, activity: ReviewActivity) -> None: ...
+    def app_activated(self) -> None: ...
+    def break_started(self) -> None: ...
+    def session_ended(self, reason: EndReason) -> None: ...
+    def profile_opened(self) -> None: ...
+    def profile_closing(self) -> None:
+        """The profile is closing: save what's pending. Called before the history is cleared."""
+
+
 def _yes() -> bool:
     return True
 
@@ -79,6 +99,7 @@ class ReviewSessionController:
         breaks: BreakTimer | None = None,
         interventions: InterventionDispatcher | None = None,
         show_notice: Callable[[str], None] | None = None,
+        observer: SessionObserver | None = None,
     ) -> None:
         self._tracker = tracker
         self._current_state = current_state
@@ -93,6 +114,7 @@ class ReviewSessionController:
         self._breaks = breaks
         self._interventions = interventions
         self._show_notice = show_notice
+        self._observer = observer
         if breaks is not None and breaks.active(tracker.clock()):
             tracker.suspend_detection()  # a break survives reconfiguration
 
@@ -150,6 +172,9 @@ class ReviewSessionController:
         self._tracker.suspend_detection()
         if self._interventions is not None:
             self._interventions.on_break_started()
+        if self._tracker.is_active:
+            self._notify(lambda o: o.break_started())
+            self._observe()
         length = _describe_minutes(seconds)
         self._logger.info("Break started (%s). Distraction detection paused.", length)
         self._notice(f"Break started: {length}. Distraction detection is paused.")
@@ -162,6 +187,7 @@ class ReviewSessionController:
         if not self._breaks.end():
             return
         self._resume_detection()
+        self._observe()
         self._logger.info("Break ended early after %.0f s.", elapsed or 0.0)
         self._notice("Break over. Distraction detection is back on.")
 
@@ -175,6 +201,7 @@ class ReviewSessionController:
         if self._breaks is None or not self._breaks.collect_expired(self._tracker.clock()):
             return
         self._resume_detection()
+        self._observe()
         self._logger.info("Break over (time is up). Distraction detection resumed.")
         if self._tracker.is_active and self._is_app_active():
             self._notice("Break over. Distraction detection is back on.")
@@ -196,6 +223,7 @@ class ReviewSessionController:
         self._ensure_session()
         if self._tracker.question_shown(card.id):
             self._log_phase_threshold()
+            self._review_activity(ReviewActivity.QUESTION)
 
     def on_answer_shown(self, card: CardLike) -> None:
         if not self._tracker.answer_shown(card.id):
@@ -203,6 +231,7 @@ class ReviewSessionController:
             return
         self._log_observation(self._tracker.last_observation)
         self._log_phase_threshold()
+        self._review_activity(ReviewActivity.ANSWER)
 
     def on_answer_card(self, reviewer: object, card: CardLike, ease: int) -> None:
         before = self._tracker.last_observation
@@ -212,6 +241,7 @@ class ReviewSessionController:
             return
         if self._tracker.last_observation is not before:
             self._log_observation(self._tracker.last_observation)
+        self._review_activity(ReviewActivity.GRADE)
         revealed = (
             f"{review.answer_revealed_after:.1f} s"
             if review.answer_revealed_after is not None
@@ -227,6 +257,9 @@ class ReviewSessionController:
     def on_reviewer_will_end(self) -> None:
         self._end_session(EndReason.LEFT_REVIEW)
 
+    def on_profile_did_open(self) -> None:
+        self._notify(lambda o: o.profile_opened())
+
     def on_profile_will_close(self) -> None:
         self.shutdown(EndReason.PROFILE_CLOSED)
         if self._interventions is not None:
@@ -234,6 +267,7 @@ class ReviewSessionController:
         if self._breaks is not None and self._breaks.end():
             self._tracker.resume_detection(app_active=True)
             self._logger.info("Break cancelled (profile closed).")
+        self._notify(lambda o: o.profile_closing())  # saves learned timings before they're cleared
         adaptive = self._tracker.adaptive
         if adaptive is not None:
             adaptive.history.clear()
@@ -257,6 +291,8 @@ class ReviewSessionController:
         if self._interventions is not None:
             self._interventions.on_app_activated(self._tracker.session_id)
         away = self._tracker.app_activated()
+        self._notify(lambda o: o.app_activated())
+        self._observe()
         if away is None:
             return
         if away >= self._tracker.focus_grace_seconds:
@@ -271,9 +307,8 @@ class ReviewSessionController:
             self._stop_timer()
             return
         self.check_break_expiry()
-        events = self._tracker.poll(
-            in_anki_dialog=self._in_anki_dialog(), audio_playing=self._audio_playing()
-        )
+        in_dialog = self._in_anki_dialog()
+        events = self._tracker.poll(in_anki_dialog=in_dialog, audio_playing=self._audio_playing())
         for event in events:
             self._log_distraction(event)
             for listener in self._listeners:
@@ -281,6 +316,8 @@ class ReviewSessionController:
                     listener(event)
                 except Exception:
                     self._logger.exception("Distraction listener failed.")
+            self._notify(functools.partial(_report_distraction, event=event))
+        self._observe(in_dialog)
         if self._interventions is not None:
             # Level-triggered: re-evaluated every tick, so a distraction that
             # outlasts the cooldown is still caught, and a resolved one never is.
@@ -307,11 +344,17 @@ class ReviewSessionController:
                 self._logger.info("On a break: distraction detection paused until it ends.")
             if not self._is_app_active():
                 self._tracker.app_deactivated()
+            self._notify(lambda o: o.session_started(self._observation()))
         if self._timer is None:
             self._timer = self._start_timer(INACTIVITY_CHECK_INTERVAL_MS, self.on_timer_tick)
 
     def _end_session(self, reason: EndReason) -> None:
+        was_active = self._tracker.is_active
+        if was_active:
+            self._observe()  # account up to the end with the last state
         summary = self._tracker.end_session(reason)
+        if was_active:
+            self._notify(lambda o: o.session_ended(reason))
         if self._interventions is not None:
             # Saving the config mid-review restarts the session; keep its counts.
             self._interventions.on_session_ended(
@@ -333,6 +376,35 @@ class ReviewSessionController:
 
     def _resume_detection(self) -> None:
         self._tracker.resume_detection(app_active=self._is_app_active())
+
+    # -- Observer (analytics) ---------------------------------------------------------
+
+    def _observation(self, in_dialog: bool | None = None) -> Observation:
+        tracker = self._tracker
+        state = tracker.distraction_state()
+        return Observation(
+            on_break=tracker.detection_suspended,
+            distracted_by=state.active if state is not None and state.distracted else (),
+            in_anki_dialog=self._in_anki_dialog() if in_dialog is None else in_dialog,
+        )
+
+    def _observe(self, in_dialog: bool | None = None) -> None:
+        if self._observer is not None and self._tracker.is_active:
+            self._notify(lambda o: o.observe(self._observation(in_dialog)))
+
+    def _review_activity(self, activity: ReviewActivity) -> None:
+        self._notify(lambda o: o.review_activity(activity))
+        self._observe()
+
+    def _notify(self, call: Callable[[SessionObserver], object]) -> None:
+        """Call the observer; failures are logged (by type) and never affect review."""
+        observer = self._observer
+        if observer is None:
+            return
+        try:
+            call(observer)
+        except Exception as exc:
+            self._logger.warning("Focus analytics failed (%s).", type(exc).__name__)
 
     def _notice(self, text: str) -> None:
         if self._show_notice is None:
@@ -398,6 +470,10 @@ class ReviewSessionController:
             detail,
             event.phase,
         )
+
+
+def _report_distraction(observer: SessionObserver, *, event: DistractionEvent) -> None:
+    observer.distraction(event)
 
 
 def _describe_minutes(seconds: float) -> str:

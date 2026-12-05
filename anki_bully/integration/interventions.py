@@ -10,6 +10,10 @@ and small protocols, which :mod:`.delivery` implements with Qt.
 Every delivery is non-fatal: an exception from a channel is logged (by
 exception type only, since a message could carry custom text) and the other
 channels still run. Message text is never logged.
+
+Each delivery is also reported to an optional ``on_delivery`` callback
+(local analytics) as a :class:`~..core.analytics.DeliveryReport`: which
+incident it was for and whether a channel confirmed it, never its text.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from ..core.analytics import DeliveryReport, RecapShown
 from ..core.common import Clock
 from ..core.distraction import DistractionState
 from ..core.interventions import (
@@ -64,6 +69,7 @@ class SystemNotifier(Protocol):
 
 ShowInApp = Callable[[str, int], None]
 """Shows ``text`` inside Anki for ``duration_ms`` without taking focus."""
+DeliveryListener = Callable[[DeliveryReport | RecapShown], None]
 
 
 def _yes() -> bool:
@@ -79,6 +85,8 @@ class _Deferred:
     text: str
     session_id: int
     created_at: float
+    confirmed: bool = False
+    """Another channel already delivered this intervention."""
 
 
 class InterventionDispatcher:
@@ -93,8 +101,10 @@ class InterventionDispatcher:
         speaker: Speaker | None = None,
         is_app_active: Callable[[], bool] = _yes,
         audio_playing: Callable[[], bool] = _no,
+        on_delivery: DeliveryListener | None = None,
     ) -> None:
         self._engine = engine
+        self._on_delivery = on_delivery
         self._logger = logger
         self._clock = clock
         self._show_in_app = show_in_app
@@ -143,6 +153,7 @@ class InterventionDispatcher:
             "In-app notification", self._show_in_app, deferred.text, IN_APP_DURATION_MS
         ):
             self._logger.info("Showed the intervention held while Anki was in the background.")
+            self._report(RecapShown(deferred.session_id, first_confirmation=not deferred.confirmed))
 
     def on_session_ended(self, *, carry_over: bool = False) -> None:
         """The review session ended; ``carry_over`` if only because the config was saved."""
@@ -202,26 +213,43 @@ class InterventionDispatcher:
         )
         text = intervention.text
         channels: list[str] = []
+        confirmed = False
         if plan.in_app and self._safely(
             "In-app notification", self._show_in_app, text, IN_APP_DURATION_MS
         ):
             channels.append("in-app")
+            confirmed = True
         defer = plan.defer_in_app
         if plan.system:
             assert self._notifier is not None
             if self._safely("System notification", self._notifier.notify, NOTIFICATION_TITLE, text):
                 channels.append("system notification")
+                confirmed = True
             else:
                 defer = True
         if defer:
-            self._deferred = _Deferred(
-                DEFERRED_PREFIX + text, intervention.session_id, self._clock()
-            )
             channels.append("held until Anki is active")
         if plan.speak:
-            channels.append(self._speak(text))
+            spoken = self._speak(text)
+            channels.append(spoken)
+            confirmed = confirmed or spoken == "voice"
         elif settings.voice and card_audio:
             channels.append("voice skipped (card audio playing)")
+        if defer:
+            self._deferred = _Deferred(
+                DEFERRED_PREFIX + text, intervention.session_id, self._clock(), confirmed
+            )
+        self._report(
+            DeliveryReport(
+                session_id=intervention.session_id,
+                incident_id=intervention.incident_id,
+                kind=intervention.kind,
+                reminder=intervention.reminder > 0,
+                confirmed=confirmed,
+                held=defer,
+                anki_active=anki_active,
+            )
+        )
         if intervention.reminder:
             timing = f", reminder {intervention.reminder}"
         elif intervention.after_cooldown:
@@ -241,6 +269,10 @@ class InterventionDispatcher:
             intervention.session_interventions,
             ", ".join(channels) or "no delivery channel enabled",
         )
+
+    def _report(self, report: DeliveryReport | RecapShown) -> None:
+        if self._on_delivery is not None:
+            self._safely("Delivery report", self._on_delivery, report)
 
     def _speak(self, text: str) -> str:
         speaker = self._speaker

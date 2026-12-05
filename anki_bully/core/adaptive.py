@@ -111,9 +111,11 @@ def robust_threshold(samples: Sequence[float], settings: AdaptiveSettings) -> fl
 class TimingHistory:
     """Bounded rolling history of eligible durations, one window per timed phase.
 
-    Lives in memory only. The integration layer keeps one instance per Anki
+    Lives in memory. The integration layer keeps one instance per Anki
     profile so it survives review sessions and config changes, and clears it
-    when the profile closes.
+    when the profile closes. If the user opts in, the integration layer also
+    saves it (:attr:`revision` says when it changed) and loads it back
+    (:meth:`load`) when the profile opens again.
     """
 
     def __init__(self, window_size: int = AdaptiveSettings.window_size) -> None:
@@ -121,6 +123,12 @@ class TimingHistory:
         self._samples: dict[ReviewPhase, deque[float]] = {
             phase: deque(maxlen=window_size) for phase in TIMED_PHASES
         }
+        self._revision = 0
+
+    @property
+    def revision(self) -> int:
+        """Increases with every change, so callers can tell when to save."""
+        return self._revision
 
     @property
     def window_size(self) -> int:
@@ -128,6 +136,20 @@ class TimingHistory:
 
     def add(self, phase: ReviewPhase, seconds: float) -> None:
         self._window(phase).append(seconds)
+        self._revision += 1
+
+    def load(self, samples: dict[ReviewPhase, list[float]]) -> None:
+        """Put saved samples (oldest first) *before* the ones already here.
+
+        Samples already in memory are more recent, so they're kept last; the
+        window keeps the most recent :attr:`window_size` per phase.
+        """
+        for phase in TIMED_PHASES:
+            window = self._window(phase)
+            merged = [*samples.get(phase, []), *window]
+            window.clear()
+            window.extend(merged)
+        self._revision += 1
 
     def samples(self, phase: ReviewPhase) -> tuple[float, ...]:
         return tuple(self._window(phase))
@@ -138,6 +160,7 @@ class TimingHistory:
     def clear(self) -> None:
         for window in self._samples.values():
             window.clear()
+        self._revision += 1
 
     def resize(self, window_size: int) -> None:
         """Change the window, keeping the most recent samples."""

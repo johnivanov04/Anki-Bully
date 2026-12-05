@@ -89,7 +89,7 @@ PRIVACY_POINTS: Sequence[tuple[str, str]] = (
     (
         "No flashcard content",
         "Only review timing is used. Card and note content, deck names and card IDs "
-        "are never stored or logged.",
+        "are never stored or logged, including in focus analytics.",
     ),
     (
         "No network",
@@ -97,12 +97,18 @@ PRIVACY_POINTS: Sequence[tuple[str, str]] = (
         "built-in voices. (Anki's own sync is separate.)",
     ),
     (
-        "Memory only",
-        "Learned timings, the current session, breaks, the cooldown and counts are "
-        "kept in memory and cleared when you switch profiles or quit.",
+        "In memory by default",
+        "Learned timings, the current session, breaks, the cooldown and counts are kept "
+        "in memory and cleared when you switch profiles or quit.",
     ),
     (
-        "What is saved",
+        "Saved only if you choose",
+        "Focus analytics and remembered timings are off until you turn them on (Your "
+        "data tab). Then per-session totals and bare timings are kept for this profile in "
+        "the add-on's folder on this computer, never synced. Delete them any time.",
+    ),
+    (
+        "What else is saved",
         "These settings (including your custom messages), stored by Anki, and Anki's "
         "add-on log: timings, counts and event types, never message text.",
     ),

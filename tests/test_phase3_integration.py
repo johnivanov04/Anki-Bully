@@ -233,6 +233,7 @@ def test_menu_has_break_items_and_is_installed_once(monkeypatch: pytest.MonkeyPa
     menu = anki.bully_menu
     assert [a.text() for a in menu.actions] == [
         "Settings…",
+        "Focus Report…",
         "Enabled",
         "No break in progress",
         "Take a 1-minute break",

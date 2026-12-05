@@ -4,6 +4,82 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
+## Unreleased: Phase 5, local focus analytics (version stays 0.2.0 until verified by hand)
+
+### Added
+
+- **Focus Report** (Tools → Anki Bully → Focus Report…), a native window
+  with:
+  - periods: Today, Last 7 days, Last 30 days and All time
+  - estimated focus time and rate, detected distraction incidents,
+    distractions per study hour, the longest estimated focus streak, review
+    attempts and messages delivered
+  - a daily (or weekly) trend chart, and distractions by detector
+  - how soon you resumed after a message
+  - learned-timing progress
+  - comparisons with the previous period when both have enough data
+
+  Every number is defined in the new
+  [measurement contract](docs/ANALYTICS.md).
+- **Focus analytics** (`analytics_enabled`, off by default): one aggregate
+  record per review session, saved per profile in a versioned SQLite
+  database in the add-on's `user_files` folder. It's saved about once a
+  minute during a session, and sessions cut short are marked incomplete,
+  never filled in.
+- **Remembered learned timings** (`persist_adaptive_history`, off by
+  default, independent of analytics): the adaptive history is restored when
+  the profile opens. The algorithm and its parameters are unchanged.
+- **Settings → Your data:** both switches, Open Focus Report, Export CSV…,
+  Delete focus data…, Reset learned timings…, and where the data is stored.
+
+### Changed
+
+- The privacy summary, settings tooltips, `config.md` and
+  [PRIVACY.md](docs/PRIVACY.md) describe the new opt-in stores. Nothing is
+  written unless you turn them on.
+- The automated privacy check now allows file access only in
+  `core/storage.py`. Its network, camera, microphone, screen-capture and
+  subprocess checks are unchanged.
+- The settings window's layout helpers moved to `integration/layout.py`
+  (no visible change).
+
+### Fixed (Phase 5 finalization)
+
+- **"Export failed (StorageError)" with a valid file.** The window gave up
+  waiting after 10 s and reported a failure while the export carried on and
+  wrote the file. This can happen when the system makes the first write
+  into a protected folder (such as Downloads) wait. A slow export, deletion
+  or reset now says it's still running in the background, and its outcome
+  is always written to the add-on log, which the message already pointed
+  to. Real failures show their reason, for example "can't write the export
+  (PermissionError)".
+- **Export writes exactly the file you chose.** The save dialog adds
+  `.csv` and asks before replacing a file. Previously the add-on could
+  rename the path itself, which macOS doesn't allow in protected folders
+  and which skipped the replace confirmation. A failed export no longer
+  leaves a truncated file.
+- **Status lines don't keep old results.** Each action replaces the
+  previous message (a cancelled one clears it), and the Focus Report clears
+  it when it reloads.
+- **Opting out is immediate even with saves queued.** Saves queued before
+  analytics are turned off, deleted or reset (or before remembered timings
+  are turned off) are dropped. Turning Anki Bully off and analytics or
+  remembered timings off in the same save no longer makes one last save.
+- **Short durations show minutes and seconds** in the Focus Report:
+  "2m 50s" instead of "2 min", "1h 05m" from an hour.
+
+### Development
+
+- `tools/headless/run_phase5.py`: isolated real-Anki run of a review with
+  analytics, the Focus Report, export, restore and deletion.
+- `tools/package_addon.py` builds the `.ankiaddon` from an allowlist, so
+  `meta.json` and local data (databases, side files, corrupt copies, the
+  salt) can never be packaged, even from a symlinked development install.
+  The headless drivers copy the add-on the same way. Git ignores SQLite
+  files, salts and exported reports anywhere in the checkout.
+- Tests use a temporary add-ons folder and fail if the repository's
+  `user_files` changes.
+
 ## 0.2.0: Desktop MVP (prepared 2026-12-04, not yet released)
 
 The first complete desktop version: Phases 0–4.1 of the

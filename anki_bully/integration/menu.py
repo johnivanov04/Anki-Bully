@@ -1,4 +1,4 @@
-"""Tools → Anki Bully: settings, on/off, and breaks.
+"""Tools → Anki Bully: settings, the Focus Report, on/off, and breaks.
 
 The menu is installed once per :func:`~.addon.setup` and stays while the
 add-on is disabled, so it can be switched back on. Ordinary menu items are
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 MENU_TITLE = "Anki Bully"
 SETTINGS_TEXT = "Settings…"
+REPORT_TEXT = "Focus Report…"
 ENABLED_TEXT = "Enabled"
 END_BREAK_TEXT = "End break now"
 NO_BREAK_STATUS = "No break in progress"
@@ -40,6 +41,7 @@ def format_remaining(seconds: float) -> str:
 @dataclass(frozen=True)
 class MenuActions:
     open_settings: Callable[[], None]
+    open_report: Callable[[], None]
     is_enabled: Callable[[], bool]
     set_enabled: Callable[[bool], None]
     start_break: Callable[[float], None]
@@ -67,6 +69,9 @@ class AddonMenu:
         settings = menu.addAction(SETTINGS_TEXT)
         if settings is not None:  # typed Optional by PyQt6; never None in practice
             settings.triggered.connect(lambda _checked=False: a.open_settings())
+        report = menu.addAction(REPORT_TEXT)
+        if report is not None:
+            report.triggered.connect(lambda _checked=False: a.open_report())
         enabled = menu.addAction(ENABLED_TEXT)
         if enabled is not None:
             enabled.setCheckable(True)

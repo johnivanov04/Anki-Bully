@@ -27,6 +27,7 @@ ALL_HOOKS_ONCE = dict.fromkeys(
         "reviewer_did_answer_card",
         "reviewer_will_end",
         "profile_will_close",
+        "profile_did_open",
     ),
     1,
 )

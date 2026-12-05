@@ -18,5 +18,7 @@
         "inactivity": [],
         "focus_loss": [],
         "any": []
-    }
+    },
+    "analytics_enabled": false,
+    "persist_adaptive_history": false
 }

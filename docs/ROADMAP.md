@@ -6,8 +6,12 @@ proposal and may change.
 
 **v0.2.0 (desktop MVP)** contains Phases 0–4.1; see the
 [changelog](../CHANGELOG.md). It hasn't been published yet: AnkiWeb
-packaging and a verified Windows/Linux matrix are part of Phase 9. Phase 5 is
-next.
+packaging and a verified Windows/Linux matrix are part of Phase 9.
+
+**Phase 5 is implemented** and tested automatically and headless, but not
+yet verified by hand. The version stays 0.2.0 until it is. The plan after
+that is **v0.3.0**, a possible public desktop beta, once Windows and Linux
+have been checked too.
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -16,7 +20,7 @@ next.
 | 2 | Adaptive distraction detection | ✅ |
 | 3 | Intervention engine (3.1: reliability) | ✅ |
 | 4 | Settings interface (4.1: layout polish) | ✅ v0.2.0 |
-| 5 | Local analytics | planned |
+| 5 | Local focus analytics and remembered timings | ✅ implemented, awaiting manual verification |
 | 6 | Mobile communication | planned |
 | 7 | Android companion app | planned |
 | 8 | iOS companion app | planned |
@@ -120,14 +124,33 @@ detection" phases.
 - Reorganized Personality, Alerts and Privacy tabs
 - Native tab style, so the selected tab is clearly visible on macOS
 
-## Phase 5: Local analytics (next)
+## Phase 5: Local focus analytics and remembered timings ✅ (pending manual verification)
 
-- Optional persistence of the adaptive history and distraction counts in
-  `user_files/`, with export and delete controls
-- Possibly seed the cold start from Anki's own review-log answer times
-  (read-only, aggregated)
-- Local focus/distraction statistics view
-- Calibrating the provisional adaptive parameters against real usage
+- A measurement contract first ([ANALYTICS.md](ANALYTICS.md)): five time
+  categories that always add up, distraction counted from detection,
+  incidents vs episodes vs messages, config restarts not inflating counts,
+  monotonic durations with local-date attribution
+- Opt-in focus analytics (off by default): one aggregate record per review
+  session in a versioned SQLite database per profile, checkpointed every
+  minute, with incomplete sessions marked rather than filled in
+- Opt-in remembered learned timings (off by default, independent of
+  analytics): the existing adaptive history restored when the profile opens,
+  with the same algorithm and parameters
+- **Focus Report** (Tools → Anki Bully): Today, Last 7 days, Last 30 days and
+  All time, with summary tiles, a trend chart, distractions by detector,
+  responses after a message, learned-timing progress, and comparisons when
+  there's enough data
+- Intervention response timing: one sample per distraction, return to Anki
+  vs resuming review, no causal claims
+- Settings → Your data: both switches, export CSV, delete focus data, reset
+  learned timings, and where it's stored
+- Storage that survives corruption, locks, read-only disks and newer
+  versions without ever interrupting a review
+
+Deferred from the earlier plan:
+- Seeding the cold start from Anki's review log (it would read the
+  collection)
+- Calibrating the adaptive parameters (needs real usage data first)
 
 ## Phase 6: Mobile communication
 

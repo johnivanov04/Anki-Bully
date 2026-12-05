@@ -28,6 +28,7 @@ import types
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -120,6 +121,7 @@ class FakeGuiHooks:
         "reviewer_did_answer_card",
         "reviewer_will_end",
         "profile_will_close",
+        "profile_did_open",
     )
 
     def __init__(self) -> None:
@@ -129,6 +131,7 @@ class FakeGuiHooks:
         self.reviewer_did_answer_card = FakeHook()
         self.reviewer_will_end = FakeHook()
         self.profile_will_close = FakeHook()
+        self.profile_did_open = FakeHook()
 
     def counts(self) -> dict[str, int]:
         return {name: getattr(self, name).count() for name in self.HOOK_NAMES}
@@ -389,8 +392,15 @@ class FakeTextToSpeech:
         self.stateChanged.emit(state)
 
 
+TEST_ADDONS_ROOT: Path | None = None
+"""Set per test by ``tests/conftest.py`` to a temporary folder, so the fake add-ons
+folder (and every ``user_files`` folder under it) is never a real one."""
+
+
 class FakeAddonManager:
     def __init__(self, config: dict[str, Any] | None) -> None:
+        assert TEST_ADDONS_ROOT is not None, "tests/conftest.py sets a temporary add-ons folder"
+        self.addons_root = TEST_ADDONS_ROOT
         self.config = config
         self.requested_modules: list[str] = []
         self.config_updated_actions: dict[str, Callable[[Any], None]] = {}
@@ -400,6 +410,10 @@ class FakeAddonManager:
     def getConfig(self, module: str) -> dict[str, Any] | None:  # noqa: N802 (Anki API name)
         self.requested_modules.append(module)
         return self.config
+
+    def addonsFolder(self, module: str | None = None) -> str:  # noqa: N802 (Anki API name)
+        folder = self.addons_root if module is None else self.addons_root / module
+        return str(folder)
 
     def get_logger(self, module: str) -> logging.Logger:
         return logging.getLogger(f"test.{module}")
@@ -454,6 +468,7 @@ class FakeMainWindow:
         self.state = "deckBrowser"
         self.app = FakeApp(self)
         self.form = types.SimpleNamespace(menuTools=FakeMenu("&Tools"))
+        self.pm = types.SimpleNamespace(name="User 1")
 
     def windowIcon(self) -> object:  # noqa: N802 (Qt API name)
         return object()
@@ -596,3 +611,14 @@ class FakeAnki:
     def close_profile(self) -> None:
         self.hooks.profile_will_close()
         self.move_to_state("profileManager")
+        self.mw.pm.name = None
+
+    def open_profile(self, name: str) -> None:
+        """What Anki does after the profile manager: load the profile, then ``profile_did_open``."""
+        self.mw.pm.name = name
+        self.mw.state = "deckBrowser"
+        self.hooks.profile_did_open()
+
+    def switch_profile(self, name: str) -> None:
+        self.close_profile()
+        self.open_profile(name)

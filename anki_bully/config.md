@@ -9,8 +9,10 @@ here are picked up by an open settings window.
 *Detection*
 
 - `enabled` (`true`/`false`, default `true`): master switch for the add-on.
-  When `false`, no review hooks, signals, timers or menu are registered, the
-  in-memory timing history is discarded and any break is cancelled.
+  When `false`, no review hooks, signals or timers are registered (only the
+  menu stays, so you can turn it back on), nothing is recorded, the
+  in-memory timing history is discarded (a remembered copy is kept) and any
+  break is cancelled.
 - `inactivity_threshold_seconds` (number from 5 to 3600, default `60`): how
   long a review may go without activity (a new question, an answer reveal or
   a grade) before it counts as inactive. With adaptive detection on, this
@@ -66,6 +68,22 @@ here are picked up by an open settings window.
   personality's messages, or used alone with `"personality": "custom"`.
   Example: `{"inactivity": ["Eyes on the card."], "focus_loss": [], "any": []}`
 
+*Your data (both off by default, independent of each other)*
+
+- `analytics_enabled` (`true`/`false`, default `false`): save focus analytics
+  for this profile on this computer: per-session totals of study time,
+  estimated focus, detected distractions, review attempts, messages and how
+  soon you resumed after one. Never card content, deck names, card IDs or
+  message text. Shown in **Tools → Anki Bully → Focus Report…**. Setting it
+  to `false` stops recording at once; saved data stays until you delete it
+  (Settings → Your data).
+- `persist_adaptive_history` (`true`/`false`, default `false`): remember the
+  learned question and answer timings (bare durations) when Anki restarts.
+  When `false`, they're kept in memory only, and any saved copy is deleted.
+
+Both are stored in the add-on's `user_files` folder, one folder per profile.
+Anki doesn't sync that folder, and removes it with the add-on.
+
 *Breaks:* **Tools → Anki Bully** starts a 1-, 5- or 10-minute break, during
 which nothing is detected or said, or ends a break early.
 
@@ -76,7 +94,9 @@ Changes take effect as soon as you save. If only personality, alert or
 message settings changed, a review in progress just continues. If detection
 settings changed (or `enabled`), the review session in progress ends and a
 new one starts. Either way, the learned timing history, any break, the
-cooldown and this session's distraction count are kept. Keys this version
+cooldown, this session's distraction count and its analytics record are
+kept. Turning analytics or remembered timings on or off never restarts a
+review. Keys this version
 doesn't know are kept when the settings window saves. Invalid values fall back to their defaults and are reported in the
 add-on's log (without the text of your custom messages). Anki Bully never
 stores card content or personal data.

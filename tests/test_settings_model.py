@@ -57,6 +57,8 @@ EVERY_OPTION: dict[str, Any] = {
     "voice_interventions": True,
     "voice_volume": 0.35,
     "custom_messages": {"inactivity": ["Idle!"], "focus_loss": ["Back!"], "any": ["Focus."]},
+    "analytics_enabled": True,
+    "persist_adaptive_history": True,
 }
 
 
@@ -347,6 +349,9 @@ def test_privacy_summary_covers_the_required_points() -> None:
         "no network requests",
         "cloud",
         "in memory",
+        "off until you turn them on",
+        "never synced",
+        "delete them",
     ):
         assert phrase in text, phrase
 
@@ -378,24 +383,45 @@ FORBIDDEN_NAMES = {
 }
 
 
+STORAGE_MODULE = PACKAGE / "core" / "storage.py"
+"""The only module allowed to touch files (local data under ``user_files``, Phase 5)."""
+FILE_MODULES = {"sqlite3", "shutil", "tempfile", "dbm", "shelve", "pickle"}
+FILE_NAMES = {"open", "write_text", "write_bytes", "unlink", "mkdir", "rmdir", "rename"}
+
+
 @pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
 def test_privacy_claims_hold_in_the_code(path: Path) -> None:
-    """No network, camera, microphone, screen capture, subprocesses or own file writes."""
+    """No network, camera, microphone, screen capture or subprocesses anywhere, and
+    file access only in the storage module."""
+    may_touch_files = path == STORAGE_MODULE
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 assert alias.name.split(".")[0] not in FORBIDDEN_MODULES, alias.name
                 assert alias.name not in FORBIDDEN_MODULES, alias.name
+                if not may_touch_files:
+                    assert alias.name.split(".")[0] not in FILE_MODULES, alias.name
         elif isinstance(node, ast.ImportFrom) and node.module:
             assert node.module.split(".")[0] not in FORBIDDEN_MODULES, node.module
             assert node.module not in FORBIDDEN_MODULES, node.module
+            if not may_touch_files:
+                assert node.module.split(".")[0] not in FILE_MODULES, node.module
             for alias in node.names:
                 assert alias.name not in FORBIDDEN_NAMES, alias.name
         elif isinstance(node, ast.Name | ast.Attribute):
             name = node.id if isinstance(node, ast.Name) else node.attr
             assert name not in FORBIDDEN_NAMES, name
-            assert name not in {"open", "write_text", "write_bytes"}, f"{path.name} writes files"
+            if not may_touch_files:
+                assert name not in FILE_NAMES, f"{path.name} touches files ({name})"
+
+
+def test_storage_stays_inside_user_files() -> None:
+    """The storage module never names another location: no home folder, no Anki
+    profile or collection paths, no temporary or system folders."""
+    source = STORAGE_MODULE.read_text(encoding="utf-8")
+    for pattern in ("expanduser", "home(", "Anki2", "collection.", "gettempdir", "environ"):
+        assert pattern not in source, pattern
 
 
 def test_dialog_sets_no_colors_or_styles() -> None:
