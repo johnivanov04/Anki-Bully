@@ -199,6 +199,7 @@ class SettingsWindow:
 
         self._status = QLabel()
         self._status.setWordWrap(True)
+        self._status.setTextFormat(Qt.TextFormat.PlainText)  # may show a chosen file's name
         self._status.setAccessibleName("Status")
         self._status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self._status)
@@ -640,6 +641,7 @@ class SettingsWindow:
 
         body = self._section(layout, "Where it's stored")
         self._location = self._note("")
+        self._location.setTextFormat(Qt.TextFormat.PlainText)
         self._location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._location.setAccessibleName("Storage location")
         body.addWidget(self._location)
@@ -962,6 +964,7 @@ class SettingsWindow:
         row.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
         label = QLabel(text)
         label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.PlainText)  # may quote hand-edited config values
         row.addWidget(label, 1)
         return banner
 

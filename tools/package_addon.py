@@ -1,41 +1,67 @@
-"""Build an ``.ankiaddon`` that can never contain anyone's local data.
+"""Build and check the ``.ankiaddon`` release package.
 
 Usage:
 
-    python tools/package_addon.py [output.ankiaddon]
+    python tools/package_addon.py                 # dist/anki_bully-<version>.ankiaddon (+ .sha256)
+    python tools/package_addon.py OUTPUT.ankiaddon
+    python tools/package_addon.py --check FILE.ankiaddon
 
-The package is a zip of the add-on folder's *contents*. Files are chosen by
-an allowlist (source, config, docs for the config editor, the manifest and
-``user_files/README.txt``). Everything else is left out, notably:
+The package is a zip of the add-on folder's *contents* (no top-level folder,
+as AnkiWeb and "Install from file" require), chosen by an allowlist: the
+Python modules, ``config.json``, ``config.md``, ``manifest.json`` and
+``user_files/README.txt``. Everything else is left out, notably:
 
 - ``meta.json`` (Anki's copy of your settings, including custom messages);
 - everything else in ``user_files/``: focus analytics and learned-timing
   databases, their SQLite side files (``-journal``, ``-wal``, ``-shm``),
   set-aside ``.corrupt`` copies, ``profile-key.salt`` and the profile folders;
-- caches (``__pycache__``, ``.pyc``) and OS clutter (``.DS_Store``).
+- exported CSV reports, caches (``__pycache__``, ``.pyc``), OS clutter, and
+  anything outside the add-on folder (tests, tools, virtual environments);
+- symlinks, which are never followed.
 
 This matters most for a development checkout symlinked into Anki's add-ons
 folder: there, ``anki_bully/user_files`` holds the developer's real data.
-Symlinks are never followed, so nothing outside the add-on folder can be
-pulled in.
+
+Building refuses to continue if the version in ``pyproject.toml``,
+``anki_bully/__init__.py`` and ``manifest.json`` differ, if the manifest is
+invalid, or if a module doesn't compile. The archive is reproducible: the
+same files give byte-identical output (sorted entries, fixed timestamps and
+permissions), and a ``.sha256`` file is written next to it.
 """
 
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
+import re
 import sys
+import tomllib
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parents[1]
 ADDON = REPO / "anki_bully"
+PYPROJECT = REPO / "pyproject.toml"
+PACKAGE_NAME = "anki_bully"
 ALLOWED_TOP_LEVEL = {"config.json", "config.md", "manifest.json"}
 ALLOWED_SUFFIXES = {".py"}
 ALLOWED_USER_FILES = {"README.txt"}
 EXCLUDED_PARTS = {"__pycache__"}
+FIXED_TIME = (2020, 1, 1, 0, 0, 0)
+"""Timestamp stored for every entry, so builds are reproducible."""
+FILE_MODE = 0o100644 << 16
+"""A regular file, rw-r--r--."""
+MAX_PACKAGE_BYTES = 5 * 1024 * 1024
+"""Far above the real size (~0.1 MB); a bigger archive means something unintended got in."""
+
+
+class PackageError(Exception):
+    pass
 
 
 def package_files(addon: Path = ADDON) -> list[Path]:
-    """Paths (relative to ``addon``) that belong in a release package."""
+    """Paths (relative to ``addon``) that belong in a release package, sorted."""
     chosen: list[Path] = []
     for path in sorted(addon.rglob("*")):
         relative = path.relative_to(addon)
@@ -50,7 +76,79 @@ def package_files(addon: Path = ADDON) -> list[Path]:
         top_level_file = len(relative.parts) == 1 and relative.name in ALLOWED_TOP_LEVEL
         if top_level_file or relative.suffix in ALLOWED_SUFFIXES:
             chosen.append(relative)
-    return chosen
+    return sorted(chosen, key=lambda p: p.as_posix())
+
+
+def _init_version(text: str) -> str:
+    match = re.search(r'^__version__ = "([^"]+)"', text, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
+def versions(addon: Path = ADDON, pyproject: Path | None = PYPROJECT) -> dict[str, str]:
+    """The version recorded in each place (``pyproject.toml`` only if given and present)."""
+    found = {"__init__.py": _init_version((addon / "__init__.py").read_text(encoding="utf-8"))}
+    manifest = json.loads((addon / "manifest.json").read_text(encoding="utf-8"))
+    found["manifest.json"] = str(manifest.get("human_version", ""))
+    if pyproject is not None and pyproject.exists():
+        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        found["pyproject.toml"] = str(data["project"]["version"])
+    return found
+
+
+def check_manifest(manifest: dict[str, object]) -> list[str]:
+    problems = []
+    if manifest.get("package") != PACKAGE_NAME:
+        problems.append(f"manifest 'package' must be {PACKAGE_NAME!r}")
+    if not manifest.get("name"):
+        problems.append("manifest needs a 'name'")
+    min_version = manifest.get("min_point_version")
+    if isinstance(min_version, bool) or not isinstance(min_version, int) or min_version < 250700:
+        problems.append("manifest 'min_point_version' must be at least 250700 (Anki 25.07)")
+    if not isinstance(manifest.get("human_version"), str):
+        problems.append("manifest needs a 'human_version'")
+    return problems
+
+
+def check_source(addon: Path = ADDON, pyproject: Path | None = PYPROJECT) -> str:
+    """Validate the add-on folder before packaging. Returns the version."""
+    found = versions(addon, pyproject)
+    if len(set(found.values())) != 1 or not next(iter(found.values())):
+        raise PackageError(f"versions disagree: {found}")
+    manifest = json.loads((addon / "manifest.json").read_text(encoding="utf-8"))
+    problems = check_manifest(manifest)
+    for relative in package_files(addon):
+        if relative.suffix == ".py":
+            source = (addon / relative).read_text(encoding="utf-8")
+            try:
+                compile(source, relative.as_posix(), "exec")
+            except SyntaxError as exc:
+                problems.append(f"{relative.as_posix()} doesn't compile ({exc.msg})")
+    try:
+        json.loads((addon / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        problems.append("config.json is missing or isn't valid JSON")
+    if problems:
+        raise PackageError("; ".join(problems))
+    return next(iter(found.values()))
+
+
+def build(target: Path, addon: Path = ADDON, pyproject: Path | None = PYPROJECT) -> list[Path]:
+    """Write the package (and ``<target>.sha256``). Returns the packaged paths."""
+    check_source(addon, pyproject)
+    files = package_files(addon)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(target, "w") as archive:
+        for relative in files:
+            info = zipfile.ZipInfo(relative.as_posix(), FIXED_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3  # Unix, so the stored mode means the same everywhere
+            info.external_attr = FILE_MODE
+            archive.writestr(info, (addon / relative).read_bytes(), compresslevel=9)
+    check_archive(target)
+    target.with_name(target.name + ".sha256").write_text(
+        f"{sha256(target)}  {target.name}\n", encoding="ascii"
+    )
+    return files
 
 
 def copy_addon(destination: Path, addon: Path = ADDON) -> list[Path]:
@@ -63,19 +161,75 @@ def copy_addon(destination: Path, addon: Path = ADDON) -> list[Path]:
     return files
 
 
-def build(target: Path, addon: Path = ADDON) -> list[Path]:
-    files = package_files(addon)
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for relative in files:
-            archive.write(addon / relative, relative.as_posix())
-    return files
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def main() -> None:
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "anki_bully.ankiaddon"
-    files = build(target)
-    print(f"Wrote {target} with {len(files)} files.")
+def check_archive(path: Path) -> str:
+    """Validate a built package as Anki and AnkiWeb will see it. Returns its version."""
+    if path.stat().st_size > MAX_PACKAGE_BYTES:
+        raise PackageError(f"{path.name} is unexpectedly large")
+    problems: list[str] = []
+    version = ""
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        for info in archive.infolist():
+            name = info.filename
+            pure = PurePosixPath(name)
+            if pure.is_absolute() or ".." in pure.parts or "\\" in name:
+                problems.append(f"unsafe path {name!r}")
+            if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                problems.append(f"symlink entry {name!r}")
+            if EXCLUDED_PARTS & set(pure.parts) or name.endswith(".pyc"):
+                problems.append(f"cache file {name!r}")
+            if pure.parts and pure.parts[0] == "user_files" and name != "user_files/README.txt":
+                problems.append(f"local data {name!r}")
+            if pure.name == "meta.json":
+                problems.append("meta.json (personal settings) is included")
+            allowed = (
+                name in ALLOWED_TOP_LEVEL
+                or name == "user_files/README.txt"
+                or pure.suffix in ALLOWED_SUFFIXES
+            )
+            if not allowed:
+                problems.append(f"unexpected file {name!r}")
+        if "__init__.py" not in names:
+            problems.append("no __init__.py at the top level (is there a top-level folder?)")
+        if "user_files/README.txt" not in names:
+            problems.append("user_files/README.txt is missing (Anki creates the folder from it)")
+        if "manifest.json" not in names:
+            problems.append("no manifest.json")
+        else:
+            manifest = json.loads(archive.read("manifest.json"))
+            problems.extend(check_manifest(manifest))
+            version = str(manifest.get("human_version", ""))
+            init = archive.read("__init__.py").decode("utf-8") if "__init__.py" in names else ""
+            if _init_version(init) != version:
+                problems.append("manifest and __init__.py versions differ")
+    if problems:
+        raise PackageError("; ".join(problems))
+    return version
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build or check the Anki Bully package.")
+    parser.add_argument("output", nargs="?", type=Path, help="where to write the package")
+    parser.add_argument("--check", type=Path, metavar="FILE", help="validate an existing package")
+    args = parser.parse_args(argv)
+    try:
+        if args.check is not None:
+            version = check_archive(args.check)
+            print(f"{args.check.name}: OK, version {version}, sha256 {sha256(args.check)}")
+            return 0
+        version = check_source()
+        target = args.output or REPO / "dist" / f"{PACKAGE_NAME}-{version}.ankiaddon"
+        files = build(target)
+    except PackageError as exc:
+        print(f"Package check failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wrote {target} ({len(files)} files), sha256 {sha256(target)}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

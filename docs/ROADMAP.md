@@ -8,10 +8,16 @@ proposal and may change.
 [changelog](../CHANGELOG.md). It hasn't been published yet: AnkiWeb
 packaging and a verified Windows/Linux matrix are part of Phase 9.
 
-**Phase 5 is implemented** and tested automatically and headless, but not
-yet verified by hand. The version stays 0.2.0 until it is. The plan after
-that is **v0.3.0**, a possible public desktop beta, once Windows and Linux
-have been checked too.
+**Phase 5 and 5.1 are done** and checked by hand on macOS. **v0.3.0, the
+first public desktop beta, is being prepared**. That's the release-engineering
+part of Phase 9:
+- cross-platform CI
+- reproducible packaging
+- an install/upgrade test
+- release and launch documentation
+
+The readiness assessment is in [RELEASE-READINESS.md](RELEASE-READINESS.md).
+The version stays 0.2.0 until its manual checks are done.
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -20,11 +26,11 @@ have been checked too.
 | 2 | Adaptive distraction detection | ✅ |
 | 3 | Intervention engine (3.1: reliability) | ✅ |
 | 4 | Settings interface (4.1: layout polish) | ✅ v0.2.0 |
-| 5 | Local focus analytics and remembered timings | ✅ implemented, awaiting manual verification |
+| 5 | Local focus analytics and remembered timings (5.1: finalization) | ✅ checked by hand on macOS |
 | 6 | Mobile communication | planned |
 | 7 | Android companion app | planned |
 | 8 | iOS companion app | planned |
-| 9 | Production release | planned |
+| 9 | Production release | in progress (v0.3.0 beta preparation) |
 
 ## Phase 0: Project foundation ✅
 
@@ -169,8 +175,13 @@ Deferred from the earlier plan:
 
 - Same protocol and privacy guarantees as Android, within iOS platform limits
 
-## Phase 9: Production release
+## Phase 9: Production release (in progress: v0.3.0 beta preparation)
 
-- AnkiWeb listing and `.ankiaddon` packaging automation
-- Verified platform matrix (macOS, Windows, Linux) for notifications and speech
-- Release process, versioning, user documentation and support policy
+- `.ankiaddon` packaging automation ✅ (reproducible, validated, checksums)
+- Release process, versioning and user documentation ✅ ([RELEASE.md](RELEASE.md),
+  CONTRIBUTING, SECURITY, issue templates, launch drafts)
+- Automated platform matrix ✅ (CI on Linux, macOS and Windows × Anki 25.7.5 and 26.9.4)
+- Verified-by-hand platform matrix for notifications and speech: macOS done;
+  Windows and Linux pending
+- AnkiWeb listing: drafted (`docs/launch/`), not published
+- Support policy beyond the beta

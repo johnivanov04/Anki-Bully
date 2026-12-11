@@ -38,8 +38,10 @@ def test_isolate_sets_a_unique_key_and_disables_messaging(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("ANKI_SINGLE_INSTANCE_KEY", raising=False)
+    monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS", raising=False)
     aqt = fake_aqt()
     key = isolate(aqt)
+    assert os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] == "--disable-gpu", "stable offscreen"
     assert key.startswith(isolation.KEY_PREFIX)
     assert key == aqt.AnkiApp.KEY
     assert os.environ["ANKI_SINGLE_INSTANCE_KEY"] == key
@@ -77,3 +79,14 @@ def test_foreign_folders_are_refused_and_own_ones_reused(tmp_path: Path) -> None
 
 def test_argv_always_uses_the_throwaway_base(tmp_path: Path) -> None:
     assert anki_argv(tmp_path) == ["anki", "-b", str(tmp_path)]
+
+
+@pytest.mark.parametrize("variable", ["ANKI_BASE", "XDG_DATA_HOME"])
+def test_relocated_real_folders_are_refused(
+    variable: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tmp_path / "relocated"
+    monkeypatch.setenv(variable, str(real))
+    target = real / "Anki2" if variable == "XDG_DATA_HOME" else real
+    with pytest.raises(IsolationError):
+        prepare_base(target / "test-base")

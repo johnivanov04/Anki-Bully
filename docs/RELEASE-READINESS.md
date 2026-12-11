@@ -1,0 +1,119 @@
+# v0.3.0 release readiness
+
+Assessment for the first public desktop beta. The version stays 0.2.0 until
+the remaining manual checks below are done and this document is reviewed.
+
+**Verdict: ready for beta once Windows and Linux have been checked by hand
+(or the release notes say plainly that they haven't), and CI is green on the
+pushed commit.** No P0 issues are open. Every P1 found in this review is
+fixed and covered by regression tests.
+
+Severity scale:
+- **P0:** critical release blocker.
+- **P1:** must be resolved before the beta.
+- **P2:** acceptable, documented beta limitation.
+- **P3:** future improvement.
+
+## P0: critical
+
+None found.
+
+## P1: found in this review, all fixed
+
+| # | Finding | Fix | Tests |
+|---|---|---|---|
+| 1 | **Updates and removal on Windows:** Anki moves `user_files` aside and deletes the add-on folder while Anki Bully still has its SQLite files open, which Windows refuses. That could make an update fail. | Anki's `addon_manager_will_install_addon` hook (documented for exactly this) now closes the files and holds saves until `addon_manager_did_install_addon`, or for at most 60 s. | `test_an_update_releases_open_files_and_holds_writes_until_done`, `test_writes_held_for_an_update_go_ahead_even_if_it_never_reports_back` |
+| 2 | **Data folder recreated after removal (all platforms):** after Tools → Add-ons → Delete, the add-on keeps running until restart, and its next save recreated `user_files` in the removed location. | `addons_dialog_will_delete_addons` stops the add-on completely: the session is saved first, then hooks, timers and the menu are removed. | `test_removing_the_add_on_stops_it_before_its_folder_goes`; headless removal stage |
+| 3 | **Reading could write:** with analytics off, opening the Focus Report on a damaged database set the file aside and created a new, empty one. | Reads open SQLite read-only (`mode=ro`). A damaged file is reported and left untouched; only a write sets it aside. | `test_reads_never_create_or_change_files`, `test_a_corrupted_database_is_set_aside_and_replaced_only_by_a_write`, `test_the_report_never_writes_with_analytics_off_even_for_a_corrupted_file` |
+| 4 | **A failed export destroyed the file it was replacing:** a write error partway through deleted the CSV the user had chosen to overwrite. | The CSV is rendered in memory first, written in place (which keeps macOS's save-dialog permission), and the previous contents are restored on failure. | `test_a_failed_export_never_destroys_the_file_it_was_replacing` and 3 more |
+| 5 | **A save already running finished after an opt-out or deletion:** queued saves were dropped, but one already executing could still commit. | Saves re-check inside the transaction just before committing and roll back. | `test_an_opt_out_during_a_running_write_rolls_it_back` (fails without the fix), `test_a_write_abandoned_at_commit_time_leaves_nothing` |
+| 6 | **CI covered Linux only,** and the "Anki 25.7.5" environment actually ran Qt 6.12, not the Qt 6.9.1 Anki 25.07 ships. | CI matrix: Linux, macOS and Windows × Anki 25.7.5 (Qt 6.9.1) and 26.9.4 (Qt 6.11.2), pinned by `tools/ci/anki-*.txt`. Also a package job and a headless install-lifecycle job. | CI |
+| 7 | **Packaging lacked safeguards:** no version check, validation, reproducibility or checksum. | `tools/package_addon.py`: checks that versions agree, the manifest is valid and modules compile; reproducible archives; `.sha256`; `--check`; `.gitattributes` for LF everywhere. | `tests/test_packaging.py` (14 tests) |
+| 8 | **Markup in OS notifications on Linux:** most Linux notification servers render HTML in the body, so a custom message containing tags would be interpreted. | The body is escaped on Linux only (other platforms show plain text). | `test_linux_notification_bodies_are_escaped_and_others_untouched` |
+| 9 | **Rich text from outside sources:** labels showing a chosen file name, a folder or a hand-edited config value were Qt "auto" text, so HTML in them would render. | Forced to plain text. | `test_labels_showing_outside_text_never_render_html` |
+
+Also fixed, in test tooling only:
+- The isolation guard now also refuses folders named by `ANKI_BASE` and
+  `XDG_DATA_HOME`.
+- Headless drivers disable QtWebEngine's GPU, whose context is lost
+  intermittently offscreen; that crashed Anki's own web views in some runs.
+
+## P2: accepted, documented beta limitations
+
+| Finding | Where documented |
+|---|---|
+| **Windows and Linux haven't been checked by hand.** CI covers them offscreen, which can't confirm speech, notifications or native rendering. | README → Platform compatibility; RELEASE.md step 3 |
+| **Wayland:** whether switching to another app is detected is unverified. | ARCHITECTURE → Cross-platform notes |
+| **OS notifications are experimental:** they need a system tray (stock GNOME has none, so they fall back to the in-Anki notice), and on macOS Qt uses a deprecated API. | README, settings tooltip |
+| **Speech on Linux** needs speech-dispatcher. Without it, voice is turned off with a reason. | README → Troubleshooting |
+| **AnkiWeb and file installs are separate copies;** installing both runs two copies. Anki's manifest `conflicts` can't prevent it, because the same package would then disable itself when installed from AnkiWeb. | README → Installation, ankiweb-instructions.md |
+| **Installing a package over a symlinked development install** moves the repository's `user_files` out (developers only). | DEVELOPMENT.md |
+| **Estimates:** focus is "no distraction detected"; the card on screen when detection settings change isn't counted; sessions over midnight count for their start day. | ANALYTICS.md, README |
+| **Screen readers:** controls have accessible names and descriptions (tested), but VoiceOver, NVDA and Orca haven't been used by hand. | DEVELOPMENT.md rows 72, 78 |
+| **On Linux without a notification server,** Qt falls back to its own balloon, where the escaping shows `&lt;` for messages containing `<`, `>` or `&`. | ARCHITECTURE → Cross-platform notes |
+| **Network-share (UNC) data folders on Windows** are untested for read-only access. | ARCHITECTURE → Cross-platform notes |
+
+## P3: future improvements
+
+- Detect a second, duplicate Anki Bully install at runtime and warn.
+- Run the headless install-lifecycle test on Linux and Windows CI too.
+- Translations (the UI and messages are English only).
+- Screenshots for the AnkiWeb listing (`docs/launch/screenshots.md`).
+- A per-release record of manual verification results.
+
+## Checked and found fine
+
+- **Data loss:**
+  - Upgrades keep settings, custom messages and unknown keys (`meta.json`),
+    and analytics and timings (`user_files`). Verified with real
+    `addonManager.install()` on Anki 25.7.5 and 26.9.4.
+  - Deletion and reset can't resurrect records (queued and in-flight saves
+    are both covered).
+  - Profile switches flush to the right profile.
+- **Performance:**
+  - Ticks are O(1).
+  - All SQLite work runs off the UI thread.
+  - A checkpoint is written at most once a minute.
+  - Report queries are bounded by date.
+- **Runtime dependencies:** none beyond the standard library, `aqt` and
+  PyQt6 (enforced by `test_no_third_party_runtime_dependencies`).
+- **Installation:** a single `.ankiaddon` in the layout AnkiWeb expects (no
+  top-level folder, no caches), `min_point_version` 250700, nothing to
+  install separately.
+- **Accessibility:**
+  - Mnemonics or labelled buddies on every control.
+  - Tooltips double as accessible descriptions.
+  - The chart can be read with the keyboard.
+  - No color-only information (distraction bars are hatched).
+  - Windows fit small screens.
+- **Misleading claims:** README, PRIVACY, the settings Privacy tab and the
+  launch drafts were reviewed. Nothing claims measured attention, guaranteed
+  productivity, phone detection or tested platforms that weren't tested.
+- **Licensing:** the add-on is MIT and ships no third-party code. At runtime
+  it uses Anki (AGPL-3.0-or-later) and the PyQt6/Qt Anki bundles. MIT is
+  compatible with distributing alongside them. Development tools (pytest,
+  Ruff, mypy) are MIT and not distributed.
+
+## Privacy and security review (source code, not just scans)
+
+| Guarantee | How it was checked |
+|---|---|
+| No camera, microphone, screen capture | AST test over every module (forbidden modules and Qt classes); no multimedia imports |
+| Nothing about other apps, websites, keystrokes | The only focus signal is `applicationState()` and `activeWindow()` (Anki's own windows); no key event filters |
+| No network or cloud | No network modules (AST test). No `QUrl`, `QDesktopServices`, web views or subprocesses anywhere in the add-on |
+| No card content, card IDs or personal identifiers stored | Card IDs stay in the tracker's memory. Stored rows are timings, counts and a date (schema in ARCHITECTURE.md). Profile names are only hashed with a random salt. Tests scan stored bytes and logs for card IDs, profile names and message text |
+| Logs | Every log call reviewed: counts, durations, fixed text and exception types; never message text, paths or names |
+| Custom message injection | Escaped for Anki's tooltip and the settings examples; plain text for speech; escaped for Linux notifications; plain-text labels for outside text |
+| File paths and symlinks | Fixed file names under `user_files/profiles/<hex key>/`. Exports go only to the file chosen in the save dialog. Packaging and test copies never follow symlinks |
+| Profile isolation | One `ProfileData` per profile name, replaced on switch; tests cover isolation of data and timings |
+| Git and release archives | `.gitignore` covers user data anywhere. Packages are built from an allowlist and validated, including from a dev install holding real data. Git history has never contained user data |
+| Opt-in and independence | Both stores off by default (`config.json`), independent switches, tests for each combination |
+| Opt-out and deletion | Queued saves dropped, a running save rolled back, nothing written after opting out or removing the add-on (tests fail without the fixes) |
+
+## Verification status
+
+| Kind | Status |
+|---|---|
+| Automated tests | Local: dev environment, Python 3.12 and 3.13; real Qt against Anki 25.7.5 / Qt 6.9.1 and 26.9.4 / Qt 6.11.2 (macOS). CI matrix (Linux, macOS, Windows): runs on the next push. |
+| Headless, isolated real Anki | Phase 4 settings, Phase 5 analytics, and install → upgrade → reinstall → disable → re-enable → removal, on 25.7.5 and 26.9.4 (macOS) |
+| Native manual | macOS with Anki 26.9.4 (by the maintainer, Phases 3–5.1). **Windows and Linux: not yet**; see RELEASE.md step 3 |

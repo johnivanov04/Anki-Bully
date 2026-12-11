@@ -36,17 +36,28 @@ mypy                    # strict type check of anki_bully/ and tests/
 pytest                  # test suite; does not need Anki
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same checks on Python 3.12 and 3.13.
-A second job installs `aqt` and runs mypy and pytest against Anki's real API,
-including the Qt settings-window tests.
+CI (`.github/workflows/ci.yml`) has four jobs:
 
-The settings-window tests (`tests/test_settings_dialog_qt.py`) need real Qt,
-so they skip in the plain dev environment. To run them, install the `anki`
-group (or use any venv with `aqt`):
+| Job | What |
+|---|---|
+| `lint-and-test` | Ruff, format check, mypy and pytest on Python 3.12 and 3.13 (Linux, no Anki) |
+| `anki` | pytest with real `aqt`/PyQt6, offscreen, on **Linux, macOS and Windows** × **Anki 25.7.5 (Qt 6.9.1) and 26.9.4 (Qt 6.11.2)**; mypy against both APIs on Linux |
+| `package` | Builds the `.ankiaddon`, validates it, checks a second build is byte-identical, uploads it as an artifact |
+| `install-lifecycle` | `tools/headless/run_install.py` on macOS with Anki 26.9.4 |
+
+The Qt tests (`tests/test_settings_dialog_qt.py`, `tests/test_report_qt.py`)
+skip in the plain dev environment. To run them, install a supported Anki
+release with the Qt it bundles (the same constraint files CI uses):
 
 ```bash
-QT_QPA_PLATFORM=offscreen pytest tests/test_settings_dialog_qt.py
+python3.13 -m venv /tmp/anki-26.9.4
+/tmp/anki-26.9.4/bin/python -m pip install --group dev --group anki -c tools/ci/anki-26.9.4.txt
+QT_QPA_PLATFORM=offscreen /tmp/anki-26.9.4/bin/python -m pytest
 ```
+
+Use `tools/ci/anki-25.7.5.txt` for the oldest supported release. Without the
+constraints, pip picks the newest PyQt6 even for an old `aqt`, which isn't
+what that Anki release ships.
 
 ## Headless runs in a real Anki (safely isolated)
 
@@ -101,6 +112,29 @@ synchronise through the worker's `call()`, never `sleep()`.
 To look at the Focus Report without Anki, render it offscreen with
 synthetic data, as `tests/test_report_qt.py` does.
 
+### Install, upgrade and removal
+
+`tools/headless/run_install.py APP_PACKAGES BASE` runs nine stages, each in a
+fresh isolated Anki:
+1. install the v0.2.0 package (built from git)
+2. configure it
+3. upgrade to the working tree
+4. use analytics and remembered timings
+5. reinstall
+6. verify the data survived, then disable
+7. re-enable
+8. remove (through Anki's delete hook)
+9. check nothing is left
+
+It uses Anki's real `addonManager.install()` (the code behind Install from
+file) and replaces Anki's move-to-Trash with a deletion confined to the test
+base, so your Trash is never touched. CI runs it on macOS.
+
+All drivers set `QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu` through the
+isolation guard. Offscreen, QtWebEngine's GPU process intermittently loses
+its context and crashes Anki's own web views. That's a test-environment
+issue, not an add-on one.
+
 ## Loading the add-on into Anki (macOS)
 
 Anki loads add-ons from `~/Library/Application Support/Anki2/addons21/`. You
@@ -138,7 +172,11 @@ rm "$HOME/Library/Application Support/Anki2/addons21/anki_bully"
 Notes:
 
 - Through the symlink, Anki writes your settings to `anki_bully/meta.json` and
-  bytecode to `__pycache__/` inside the repo. Both are gitignored.
+  bytecode to `__pycache__/` inside the repo. Both are gitignored. So are
+  your focus analytics and learned timings in `anki_bully/user_files/`.
+- **Never "Install from file" or update over a symlinked dev install.** Anki
+  would move `user_files` out of the repository and replace the symlink with
+  a copy. Test packages in a separate data folder (`-b`, below).
 - Don't install the same add-on from AnkiWeb at the same time. It would load
   twice under a different folder name.
 - To experiment without touching your real profile, Anki accepts
@@ -352,8 +390,22 @@ text or the names of other applications.
 ## Packaging
 
 ```bash
-python tools/package_addon.py anki_bully.ankiaddon
+python tools/package_addon.py            # dist/anki_bully-<version>.ankiaddon and .sha256
+python tools/package_addon.py --check dist/anki_bully-<version>.ankiaddon
 ```
+
+The build refuses to run if the three version strings differ, the manifest
+is invalid, or a module doesn't compile. It's reproducible: sorted entries,
+fixed timestamps and permissions, and `.gitattributes` keeps LF line endings
+on every platform, so the same commit gives the same bytes and checksum.
+`--check` validates any package as Anki and AnkiWeb will see it:
+- no top-level folder
+- no `__pycache__` or `meta.json`
+- no user data or symlinks
+- no paths outside the folder
+- matching versions
+
+The release procedure is in [RELEASE.md](RELEASE.md).
 
 The package is a zip of the add-on folder's *contents* (no top-level
 folder), chosen by an allowlist: the Python modules, `config.json`,

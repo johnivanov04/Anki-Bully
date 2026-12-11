@@ -4,7 +4,13 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
-## Unreleased: Phase 5, local focus analytics (version stays 0.2.0 until verified by hand)
+## Unreleased: planned 0.3.0, first public desktop beta
+
+Everything below ships in 0.3.0. The version stays 0.2.0 until the release
+checklist in [docs/RELEASE.md](docs/RELEASE.md) is complete.
+
+Upgrading from 0.2.0 keeps your settings and custom messages. Saved analytics
+and learned timings carry over to later updates too.
 
 ### Added
 
@@ -79,6 +85,47 @@ All notable changes to Anki Bully. Versions follow
   files, salts and exported reports anywhere in the checkout.
 - Tests use a temporary add-ons folder and fail if the repository's
   `user_files` changes.
+
+### Fixed (release readiness review)
+
+- **Updates and removal on Windows.** Anki moves `user_files` aside and
+  deletes the add-on folder when updating or removing it, and Windows refuses
+  while files are open. Before an update, Anki Bully now closes its database
+  files and holds new saves until the update is done. When you remove it, it
+  stops at once, saving first, and no longer recreates its data folder
+  afterwards (this last part applied to every platform).
+- **Reading never writes.** Opening the Focus Report or the Your data tab
+  reads the database in read-only mode. A damaged file is reported and left
+  exactly as it is; it's only set aside when a new session is recorded.
+  Previously, merely reading could set it aside and create a new, empty
+  database, even with analytics off.
+- **An opt-out during a save in progress.** The check runs inside the save's
+  transaction, so a save already under way when you turn analytics off or
+  delete the data is rolled back.
+- **A failed export no longer destroys the file it was replacing.** The CSV
+  is prepared in full before the file is touched. If writing fails (a full
+  disk, for example), the previous contents are put back.
+- **OS notifications on Linux** escape their text, so a custom message
+  containing markup isn't interpreted by the desktop's notification server.
+- **Plain text** for every settings or report label that shows a file name, a
+  folder or a hand-edited configuration value.
+
+### Release engineering
+
+- CI runs the real-Qt tests on Linux, macOS and Windows against Anki 25.7.5
+  (Qt 6.9) and 26.9.4 (Qt 6.11), builds and validates the package, and runs
+  an isolated headless install → upgrade → reinstall → disable → re-enable →
+  removal test.
+- `tools/package_addon.py`:
+  - checks that the versions agree, the manifest is valid and every module
+    compiles
+  - builds byte-identical packages from the same source
+  - writes a SHA-256 checksum
+  - validates any package with `--check`
+- `.gitattributes` keeps LF line endings on every platform.
+- New: [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), issue
+  templates, [docs/RELEASE.md](docs/RELEASE.md) and launch drafts in
+  `docs/launch/`.
 
 ## 0.2.0: Desktop MVP (prepared 2026-12-04, not yet released)
 

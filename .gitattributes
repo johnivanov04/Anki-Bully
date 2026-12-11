@@ -1,0 +1,6 @@
+# LF everywhere (including Windows checkouts), so the add-on files and the
+# .ankiaddon package are byte-identical whichever platform builds them.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ankiaddon binary

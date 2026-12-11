@@ -191,8 +191,14 @@ def test_older_schemas_are_migrated_in_a_transaction(
 
     monkeypatch.setattr(AnalyticsStore, "schema_version", 2)
     monkeypatch.setattr(AnalyticsStore, "migrations", {1: to_v2})
+    before = store.path.read_bytes()
+    reader = AnalyticsStore(store.path)
+    assert reader.sessions(ALL) == [], "reading never migrates"
+    reader.close()
+    assert store.path.read_bytes() == before
     migrated = AnalyticsStore(store.path)
-    assert len(migrated.sessions(ALL)) == 1
+    migrated.save_session(record(), None)  # the first write migrates
+    assert len(migrated.sessions(ALL)) == 2
     assert applied == [2]
     conn = sqlite3.connect(store.path)
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
@@ -212,7 +218,7 @@ def test_a_failed_migration_changes_nothing(
     monkeypatch.setattr(AnalyticsStore, "schema_version", 2)
     monkeypatch.setattr(AnalyticsStore, "migrations", {1: broken})
     with pytest.raises(StorageError):
-        AnalyticsStore(store.path).sessions(ALL)
+        AnalyticsStore(store.path).save_session(record(), None)
     monkeypatch.undo()
     conn = sqlite3.connect(store.path)
     columns = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
@@ -234,20 +240,30 @@ def test_a_newer_schema_is_left_untouched(store: AnalyticsStore) -> None:
     assert newer.health is StoreHealth.NEWER_VERSION
     with pytest.raises(StorageError, match="newer version"):
         newer.save_session(record(), None)
-    assert newer.mark_interrupted() == 0
+    with pytest.raises(StorageError, match="newer version"):
+        newer.mark_interrupted()
     assert store.path.read_bytes() == before
 
 
 # -- Failures ------------------------------------------------------------------------------------
 
 
-def test_a_corrupted_database_is_set_aside_and_replaced(tmp_path: Path) -> None:
+def test_a_corrupted_database_is_set_aside_and_replaced_only_by_a_write(tmp_path: Path) -> None:
     path = tmp_path / ANALYTICS_FILE
-    path.write_bytes(b"this is not a database at all" * 100)
+    garbage = b"this is not a database at all" * 100
+    path.write_bytes(garbage)
     store = AnalyticsStore(path)
     assert store.sessions(ALL) == []
-    assert store.health is StoreHealth.RECOVERED
+    assert store.responses(ALL) == []
+    assert store.health is StoreHealth.UNREADABLE
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["addons21", ANALYTICS_FILE]
+    assert path.read_bytes() == garbage, "reading leaves an unreadable file untouched"
+    with pytest.raises(StorageError, match="couldn't be read"):
+        store.export_csv(tmp_path / "out.csv")
+    assert not (tmp_path / "out.csv").exists()
     store.save_session(record(), None)
+    after_write: StoreHealth = StoreHealth(store.health)  # mypy kept the narrowed value
+    assert after_write is StoreHealth.RECOVERED
     assert len(store.sessions(ALL)) == 1
     corrupt = path.with_name(path.name + storage.CORRUPT_SUFFIX)
     assert corrupt.read_bytes().startswith(b"this is not a database")
@@ -467,13 +483,81 @@ def test_a_failed_export_leaves_no_partial_file(
     store.save_session(record(), None)
     target = tmp_path / "out.csv"
 
-    def disk_full(*_args: object) -> list[object]:
+    def disk_full(path: Path, data: bytes) -> None:
+        with path.open("wb") as handle:
+            handle.write(data[:10])  # partly written, then the disk fills up
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(storage, "_csv_row", disk_full)
+    monkeypatch.setattr(storage, "_write_bytes", disk_full)
     with pytest.raises(StorageError, match=r"can't write the export \(OSError\)"):
         store.export_csv(target)
     assert not target.exists(), "no truncated file that looks like an export"
+
+
+def test_a_failed_export_never_destroys_the_file_it_was_replacing(
+    store: AnalyticsStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.save_session(record(), None)
+    target = tmp_path / "existing.csv"
+    previous = b"date,status\n2026-01-01,complete\n"
+    target.write_bytes(previous)
+    real_write = storage._write_bytes
+    calls: list[int] = []
+
+    def fails_first(path: Path, data: bytes) -> None:
+        calls.append(len(data))
+        if len(calls) == 1:
+            with path.open("wb") as handle:
+                handle.write(data[:5])
+            raise OSError(28, "No space left on device")
+        real_write(path, data)
+
+    monkeypatch.setattr(storage, "_write_bytes", fails_first)
+    with pytest.raises(StorageError):
+        store.export_csv(target)
+    assert target.read_bytes() == previous, "the file the user chose to replace is intact"
+    assert calls[1] == len(previous), "restored from the copy read before writing"
+
+
+def test_an_export_target_that_cant_be_read_back_is_not_touched(
+    store: AnalyticsStore, tmp_path: Path
+) -> None:
+    store.save_session(record(), None)
+    target = tmp_path / "a-folder.csv"
+    target.mkdir()
+    with pytest.raises(StorageError, match=r"IsADirectoryError|PermissionError"):
+        store.export_csv(target)
+    assert target.is_dir()
+
+
+def test_a_successful_export_replaces_the_file(store: AnalyticsStore, tmp_path: Path) -> None:
+    store.save_session(record(), None)
+    target = tmp_path / "existing.csv"
+    target.write_text("old contents that are longer than nothing\n" * 50)
+    assert store.export_csv(target) == 1
+    assert target.read_text(encoding="utf-8").splitlines()[0] == ",".join(CSV_COLUMNS)
+
+
+def test_reads_never_create_or_change_files(tmp_path: Path) -> None:
+    """Analytics off: opening the report must not write anything, whatever is on disk."""
+    store = AnalyticsStore(tmp_path / "data" / ANALYTICS_FILE)
+    assert store.sessions(ALL) == []
+    assert not (tmp_path / "data").exists()
+    store.save_session(record(), None)
+    store.close()
+    before = {p.name: p.read_bytes() for p in (tmp_path / "data").iterdir()}
+    reader = AnalyticsStore(store.path)
+    assert len(reader.sessions(ALL)) == 1
+    reader.close()
+    after = {p.name: p.read_bytes() for p in (tmp_path / "data").iterdir()}
+    assert after == before
+
+
+def test_a_write_abandoned_at_commit_time_leaves_nothing(store: AnalyticsStore) -> None:
+    store.save_session(record(), None)
+    assert store.save_session(record(day=date(2026, 3, 11)), None, keep=lambda: False) is None
+    assert [r.local_date for r in store.sessions(ALL)] == [DAY]
+    assert len(store.responses(ALL)) == 2
 
 
 def test_storage_error_messages_never_contain_paths(store: AnalyticsStore, tmp_path: Path) -> None:

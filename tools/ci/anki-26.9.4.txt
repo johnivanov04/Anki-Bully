@@ -1,0 +1,8 @@
+# Anki 26.9.4 (the newest tested release) with the Qt it bundles: Qt 6.11.2
+# (PyQt6 6.11.0). Used as pip constraints by CI and local checks.
+aqt==26.9.4
+anki==26.9.4
+pyqt6==6.11.0
+pyqt6-qt6==6.11.2
+pyqt6-webengine==6.11.0
+pyqt6-webengine-qt6==6.11.2

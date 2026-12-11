@@ -37,7 +37,11 @@ class IsolationError(RuntimeError):
 
 
 def real_anki_folders() -> list[Path]:
-    """Where Anki keeps real profiles on each platform (never usable as a test base)."""
+    """Where Anki keeps real profiles on each platform (never usable as a test base).
+
+    Includes the folder named by ``ANKI_BASE`` (Anki's own override) and the
+    Linux ``XDG_DATA_HOME`` location, so a relocated real folder is refused too.
+    """
     home = Path.home()
     folders = [
         home / "Library" / "Application Support" / "Anki2",
@@ -45,6 +49,10 @@ def real_anki_folders() -> list[Path]:
     ]
     if appdata := os.environ.get("APPDATA"):
         folders.append(Path(appdata) / "Anki2")
+    if xdg := os.environ.get("XDG_DATA_HOME"):
+        folders.append(Path(xdg) / "Anki2")
+    if anki_base := os.environ.get("ANKI_BASE"):
+        folders.append(Path(anki_base))
     return folders
 
 
@@ -76,6 +84,10 @@ def isolate(aqt_module: Any) -> str:
         raise IsolationError("this Anki has no recognisable single-instance support")
     key = f"{KEY_PREFIX}{uuid.uuid4().hex}"
     os.environ["ANKI_SINGLE_INSTANCE_KEY"] = key
+    # Offscreen, QtWebEngine's GPU process intermittently loses its context and can
+    # crash Anki's own web views (seen with Qt 6.9 and 6.11 on macOS). Software
+    # rendering avoids that; it only affects this test instance.
+    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
     app_cls.KEY = key
     app_cls.sendMsg = _never_send
     if key != app_cls.KEY or app_cls.sendMsg is not _never_send:

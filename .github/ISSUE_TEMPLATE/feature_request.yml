@@ -1,0 +1,28 @@
+name: Feature request
+description: An idea for Anki Bully.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. Anki Bully stays local and private: features that
+        need a camera, a microphone, screen capture, tracking other apps or
+        websites, an account or a cloud service won't be added
+        (see docs/PRIVACY.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The situation or problem, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Anki Bully help?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything you've tried or considered instead?

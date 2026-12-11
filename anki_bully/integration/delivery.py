@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import html
 import logging
+import sys
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -65,6 +66,17 @@ def estimate_speech_seconds(text: str) -> float:
     engine doesn't report completion."""
     words = len(text.split())
     return min(SPEECH_MAX_SECONDS, max(SPEECH_MIN_SECONDS, 1.0 + words / SPEECH_WORDS_PER_SECOND))
+
+
+def notification_body(text: str, platform: str = sys.platform) -> str:
+    """Message text for an OS notification.
+
+    On Linux, Qt hands it to the desktop's notification server, and most of
+    them render a subset of HTML in the body (links, images). Escaping keeps a
+    custom message that happens to contain markup from being interpreted. Other
+    platforms show plain text, where escaping would show the entities.
+    """
+    return html.escape(text, quote=False) if platform.startswith("linux") else text
 
 
 def show_tooltip(parent: Any, text: str, duration_ms: int) -> None:
@@ -109,7 +121,10 @@ class TrayNotifier:
         if not self._icon.isVisible():
             self._icon.show()
         self._icon.showMessage(
-            title, text, QSystemTrayIcon.MessageIcon.Information, SYSTEM_NOTIFICATION_MS
+            title,
+            notification_body(text),
+            QSystemTrayIcon.MessageIcon.Information,
+            SYSTEM_NOTIFICATION_MS,
         )
         return True
 

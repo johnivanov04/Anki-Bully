@@ -1,0 +1,8 @@
+# Anki 25.7.5 (the oldest supported release, min_point_version 250700) with the
+# Qt it bundles: Qt 6.9.1. Used as pip constraints by CI and local checks.
+aqt==25.7.5
+anki==25.7.5
+pyqt6==6.9.1
+pyqt6-qt6==6.9.1
+pyqt6-webengine==6.9.0
+pyqt6-webengine-qt6==6.9.1

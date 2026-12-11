@@ -415,3 +415,66 @@ def test_queued_timing_saves_are_dropped_when_saving_stops_or_is_reset(
     folder = profile_dir(tmp_path / "user_files", "User 1", create=False)
     assert folder is None or not (folder / TIMINGS_FILE).exists()
     assert history.samples(ReviewPhase.QUESTION) == (6.0,), "learning goes on in memory"
+
+
+# -- In-flight writes and read-only access (v0.3.0 audit) ---------------------------------------
+
+
+def test_an_opt_out_during_a_running_write_rolls_it_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not just queued writes: one already inside its transaction is rolled back too."""
+    from anki_bully.core import storage
+
+    clock = FakeClock()
+    data = make(tmp_path, clock=clock)
+    data.session_started(Observation())
+    real_values = storage._session_values
+
+    def opt_out_midway(record: object) -> dict[str, object]:
+        data.configure(collect=False, persist=False)  # the user, while the write runs
+        return real_values(record)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(storage, "_session_values", opt_out_midway)
+    run(data, clock, int(CHECKPOINT_SECONDS))  # the checkpoint write starts
+    data.close()
+    folder = profile_dir(tmp_path / "user_files", "User 1", create=False)
+    assert folder is not None
+    assert AnalyticsStore(folder / ANALYTICS_FILE).sessions(ALL) == [], "rolled back"
+
+
+def test_the_report_never_writes_with_analytics_off_even_for_a_corrupted_file(
+    tmp_path: Path,
+) -> None:
+    folder = profile_dir(tmp_path / "user_files", "User 1", create=True)
+    assert folder is not None
+    garbage = b"not a database" * 50
+    (folder / ANALYTICS_FILE).write_bytes(garbage)
+    data = make(tmp_path, collect=False)
+    for period in Period:
+        result = data.load_report(period)
+        assert result.report is not None
+        assert result.report.empty
+    assert result.problem is not None
+    assert "couldn't be read" in result.problem
+    data.close()
+    assert sorted(p.name for p in folder.iterdir()) == [ANALYTICS_FILE], "nothing set aside"
+    assert (folder / ANALYTICS_FILE).read_bytes() == garbage
+
+
+def test_writes_held_for_an_update_go_ahead_even_if_it_never_reports_back(
+    tmp_path: Path,
+) -> None:
+    from anki_bully.integration.analytics import UPDATE_HOLD_SECONDS
+
+    clock = FakeClock()
+    data = make(tmp_path, clock=clock)
+    data.session_started(Observation())
+    run(data, clock, 30)
+    assert data.pause_for_update()
+    run(data, clock, 30)  # the checkpoint at 60 s is held
+    assert not (tmp_path / "user_files").exists()
+    run(data, clock, int(UPDATE_HOLD_SECONDS))  # no "did install": the next write releases it
+    (row,) = rows(tmp_path).sessions(ALL)
+    assert row.total_seconds == 120
+    data.close()

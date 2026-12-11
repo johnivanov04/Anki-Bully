@@ -132,6 +132,10 @@ class FakeGuiHooks:
         self.reviewer_will_end = FakeHook()
         self.profile_will_close = FakeHook()
         self.profile_did_open = FakeHook()
+        # Add-on lifecycle (not review hooks, so not in HOOK_NAMES/counts()).
+        self.addon_manager_will_install_addon = FakeHook()
+        self.addon_manager_did_install_addon = FakeHook()
+        self.addons_dialog_will_delete_addons = FakeHook()
 
     def counts(self) -> dict[str, int]:
         return {name: getattr(self, name).count() for name in self.HOOK_NAMES}

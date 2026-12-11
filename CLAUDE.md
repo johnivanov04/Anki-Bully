@@ -9,10 +9,10 @@ that nudges users back to focus during reviews. Future companion mobile apps
 will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
-Current version: **0.2.0, desktop MVP** (Phases 0–4.1; see `CHANGELOG.md`).
-**Phase 5 (local focus analytics, remembered timings, Focus Report) is
-implemented** and awaits manual verification; keep the version at 0.2.0
-until then (v0.3.0 is the planned beta).
+Current version: **0.2.0** (see `CHANGELOG.md`). Phases 0–5.1 are done, and
+**v0.3.0 (the first public desktop beta) is being prepared**: keep the version
+at 0.2.0 until `docs/RELEASE.md` and `docs/RELEASE-READINESS.md` are
+complete. Release work only, no new product features.
 Current phase: **Phase 4, settings interface (done; 4.1 layout polish done).** A native Qt
 settings window (Tools → Anki Bully → Settings…, Add-ons → Config) edits the
 same validated config. Built on **Phase 3.1, intervention reliability.** The add-on
@@ -88,7 +88,20 @@ Run all four before reporting work as done.
   `migrations` entry for any schema change; never modify a newer database.
 - Tests get a temporary add-ons folder and inline storage from
   `tests/conftest.py`; never point a test at the repository's `user_files`.
-- Hook callbacks live on `ReviewSessionController`. Register and remove them
+- Add-on-manager hooks (`addon_manager_will_install_addon`,
+  `addon_manager_did_install_addon`, `addons_dialog_will_delete_addons`) live
+  in `addon.py`, registered by `setup()` and removed by `teardown()`: before
+  an update, release files and hold writes (Windows); on removal, tear down
+  completely.
+- Reads (`create=False`) open SQLite read-only and must never write;
+  corruption recovery and migrations happen only on writes. Writes pass
+  `keep=` so an opt-out or deletion during a running write rolls it back.
+  Exports go through `write_file_safely` (in place, previous contents
+  restored on failure).
+- Headless real-Anki drivers: `run_phase4.py`, `run_phase5.py`,
+  `run_install.py` (install/upgrade/removal). All go through the isolation
+  guard, which also disables QtWebEngine's GPU for stability.
+- Review hook callbacks live on `ReviewSessionController`. Register and remove them
   only in `integration/addon.py` (`_register_hooks`/`_unregister_hooks`), and
   update the hook table in `docs/ARCHITECTURE.md` plus
   `tests/fakes.FakeGuiHooks` when adding one. Verify new hook signatures

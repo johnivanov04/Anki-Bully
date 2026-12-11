@@ -637,3 +637,51 @@ def test_nothing_is_recorded_while_switched_off_even_with_the_report_open(
     assert report is not None
     assert report.empty
     assert files(anki) == []
+
+
+# -- Add-on updates and removal (v0.3.0) ---------------------------------------------------------
+
+
+def test_an_update_releases_open_files_and_holds_writes_until_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows can't move or delete open files, and Anki replaces the folder on update."""
+    anki = start(monkeypatch, analytics_enabled=True, persist_adaptive_history=True)
+    anki.move_to_state("review", first_card=CARD_1)
+    anki.wait(61)  # a checkpoint opened the databases
+    data = addon.profile_data()
+    assert data is not None
+    assert data._analytics is not None
+    assert data._analytics._conn is not None
+    anki.hooks.addon_manager_will_install_addon(anki.mw.addonManager, "some_other_addon")
+    assert data._analytics._conn is not None, "other add-ons' updates don't matter"
+    anki.hooks.addon_manager_will_install_addon(anki.mw.addonManager, MODULE)
+    assert data._analytics._conn is None, "released before Anki moves the folder"
+    before = {p: p.read_bytes() for p in files(anki)}
+    anki.wait(61)  # a checkpoint is due, but writes are held during the update
+    assert {p: p.read_bytes() for p in files(anki)} == before
+    anki.hooks.addon_manager_did_install_addon(anki.mw.addonManager, MODULE)
+    (row,) = sessions(anki)
+    assert row.total_seconds == 120, "the held checkpoint (at 120 s) went ahead: nothing lost"
+
+
+def test_removing_the_add_on_stops_it_before_its_folder_goes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    anki = start(monkeypatch, analytics_enabled=True)
+    anki.move_to_state("review", first_card=CARD_1)
+    anki.wait(30)
+    anki.hooks.addons_dialog_will_delete_addons(object(), ["another_addon"])
+    assert addon.active_controller() is not None
+    anki.hooks.addons_dialog_will_delete_addons(object(), [MODULE])
+    assert addon.active_controller() is None
+    assert [a.text() for a in anki.mw.form.menuTools.actions] == [], "menu removed"
+    assert [r.total_seconds for r in sessions(anki)] == [30], "the session was saved first"
+    import shutil
+
+    shutil.rmtree(user_files(anki))  # Anki removes the folder
+    anki.wait(120)
+    anki.answer(CARD_1)
+    anki.move_to_state("overview")
+    assert not user_files(anki).exists(), "nothing recreates the removed folder"
+    assert anki.hooks.addon_manager_will_install_addon.count() == 0

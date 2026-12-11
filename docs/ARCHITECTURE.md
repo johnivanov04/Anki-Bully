@@ -113,11 +113,17 @@ when the `aqt` package is installed for type hints.
 | `reviewer_will_end` | `()` | Ends the session (fired from `Reviewer.cleanup()`) |
 | `profile_will_close` | `()` | Ends the session, stops the timer, saves and closes the profile's local data (Phase 5), then clears the adaptive history (profile switch and app quit) |
 | `profile_did_open` | `()` (Phase 5) | Opens the new profile's local data and restores its remembered timings. Anki loads add-ons before the first profile opens, so this is how the first profile's data opens too |
+| `addon_manager_will_install_addon` | `(manager, module)` (v0.3.0, in `addon.py`) | For this add-on only: closes the database files and holds new saves, so Anki can move `user_files` aside and replace the folder (Windows refuses while files are open). Anki documents this hook for exactly that |
+| `addon_manager_did_install_addon` | `(manager, module)` (v0.3.0, in `addon.py`) | Releases the held saves (they also go ahead by themselves after 60 s) |
+| `addons_dialog_will_delete_addons` | `(dialog, ids)` (v0.3.0, in `addon.py`) | If this add-on is being removed: `teardown()` at once (the session is saved, hooks, timers and menu removed), so nothing can write into the folder after it's gone |
 | Qt `QGuiApplication.applicationStateChanged` | `(state)` | Anki became the active app, or stopped being it: focus-loss detection |
 | Qt `QAction.triggered` (Tools → Anki Bully items) | `(checked)` | Start a 1/5/10-minute break, or end it |
 | Qt `QMenu.aboutToShow` (Tools → Anki Bully) | `()` | Refresh "End break now (m:ss left)" and its enabled state |
 
-Phase 3 adds no `gui_hooks`. Interventions run from the existing poll timer
+The three add-on-manager hooks belong to the add-on as a whole, so they're
+registered by `setup()` and removed by `teardown()` (they stay while the
+add-on is switched off), unlike the review hooks above, which live on the
+controller. Phase 3 adds no `gui_hooks`. Interventions run from the existing poll timer
 and the application-state slot. Phase 5 adds `profile_did_open` and reports
 session events to an observer from the existing callbacks.
 
@@ -676,7 +682,9 @@ only builds small immutable snapshots and queues them:
   and at its end; timings when they changed, at most every 60 s, at session
   end and at profile close. Each write is one short transaction.
 - **Reads** (opening the Focus Report, export, status, restoring timings)
-  go through the same queue, so they see every earlier write. The UI waits
+  go through the same queue, so they see every earlier write. They open
+  SQLite in read-only mode (`mode=ro`), so a read can never create, migrate,
+  repair or set aside a file, whatever state it's in. The UI waits
   for them at most 2 s (10 s for export and delete) and shows an error
   rather than hanging. Queries read at most two periods of per-session rows
   through an index on the date: a few hundred rows for heavy daily use over
@@ -723,7 +731,8 @@ says so.
 | Situation | Behavior |
 |---|---|
 | Nothing stored yet | Reads find nothing; nothing is created until the first write |
-| Corrupted analytics file | Set aside as `analytics.sqlite3.corrupt` (one slot), a fresh database started, and the report says so |
+| Corrupted analytics file, found while reading | Left exactly as it is (reads open SQLite read-only); the report says it couldn't be read |
+| Corrupted analytics file, found when a session is saved | Set aside as `analytics.sqlite3.corrupt` (one slot), a fresh database started, and the report says so |
 | Corrupted timings file | Deleted and started fresh (it's only a cache) |
 | Invalid rows or timings | Skipped (counted in the log); timings must be finite, > 0 and ≤ 3600 s, for a known phase; at most 100 per phase kept |
 | Locked | Waits up to 2 s, then that write fails; the next checkpoint writes the full record again |
@@ -731,7 +740,10 @@ says so.
 | Anki quits unexpectedly | At most 60 s of the current record is lost. Its last checkpoint stays `in_progress` and is marked `incomplete` at the next write |
 | Worker stuck | The UI stops waiting after the timeout; a profile switch waits at most 3 s |
 | Slow export, delete or reset (e.g. the system holds the first write into a protected folder) | After 10 s the window says it continues in the background; it isn't cancelled, and its outcome is logged |
-| Export fails | The message gives the reason ("can't write the export (PermissionError)"), the log records it, and no partial file is left |
+| Export fails | The message gives the reason ("can't write the export (PermissionError)"), the log records it, and no partial file is left. If it was replacing an existing file, the previous contents are written back (the CSV is prepared in memory first, and the file is written in place, which keeps macOS's save-dialog permission) |
+| Opt-out or deletion while a save is running | The save re-checks just before committing and rolls back |
+| Add-on update (Anki replaces the folder) | Files closed and saves held until the update reports back (at most 60 s) |
+| Add-on removed while Anki runs | It stops before the folder goes; nothing recreates it |
 
 **Lifecycle.**
 
@@ -941,3 +953,21 @@ live in `core/` so it can be tested without Anki.
   and deletion. Native macOS appearance was checked only in rendered images
   of hidden windows. Neither a person nor Windows or Linux has run it yet
   (DEVELOPMENT.md rows 74 onwards).
+
+## Cross-platform notes (v0.3.0 review)
+
+| Area | macOS | Windows | Linux | Handling |
+|---|---|---|---|---|
+| Focus detection | `applicationState()`; checked by hand | Same Qt API; automated only | Same API; X11 expected to work; **Wayland unverified** | Only asks whether Anki is active |
+| In-app notice | Anki's tooltip; checked by hand | Same; automated only | Same; automated only | Never takes focus |
+| OS notifications | `QSystemTrayIcon` (Qt uses the deprecated NSUserNotificationCenter); checked by hand | Tray balloon or toast; unverified | Needs a tray (SNI/XEmbed); stock GNOME has none, so it falls back to the in-Anki notice; unverified | `available()` checked first; failures logged, never raised; body escaped on Linux, where servers render markup |
+| Speech | darwin (AVSpeechSynthesizer); checked by hand | SAPI/WinRT; unverified | speech-dispatcher, which must be installed; unverified | An engine that fails to load or reports `Error` turns voice off with a reason; overlap prevented by the busy guard and an explicit `stop()` |
+| Paths | `pathlib` throughout | Same; read-only URIs use `Path.as_uri()` (drive letters fine; UNC shares untested) | Same | |
+| SQLite | One worker thread per profile; short transactions; 2 s busy timeout | Open files block deletion and renames: connections are closed before deleting, setting aside, add-on updates and removal | Same as macOS | |
+| CSV export | In place, previous contents restored on failure | A file open in another program fails cleanly | Same as macOS | |
+| Shutdown | `profile_will_close` saves and closes (worker waits up to 3 s); the worker is a daemon thread | Same | Same | Unsaved time is at most one checkpoint (60 s) |
+| Themes | Palette roles only; checked by hand in light and dark | Offscreen tests only | Offscreen tests only | A test forbids fixed colors |
+
+"Checked by hand" means a person confirmed it on that platform. Everything
+else is covered by automated, offscreen tests, which can't confirm sound,
+notifications or native rendering.

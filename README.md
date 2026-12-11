@@ -1,153 +1,211 @@
 # Anki Bully
 
-An open-source, privacy-first [Anki](https://apps.ankiweb.net/) add-on that keeps
-you focused during flashcard reviews through humorous accountability: it
-notices when you drift off mid-session and (lovingly) calls you out.
+**Humorous accountability for your Anki reviews.** Anki Bully notices when you
+drift off mid-review (no answer for a while, or switching to another app) and
+calls you out with a short message in the personality you choose: friendly,
+strict, or, if you ask for it, ruthless. Everything runs on your computer: no
+webcam, no account, no subscription.
 
-> **Status: v0.2.0, desktop MVP (Phases 0–4.1 of the [roadmap](docs/ROADMAP.md);
-> not yet published on AnkiWeb).** Set everything up in
-> **Tools → Anki Bully → Settings…**, with no JSON editing needed. See the
-> [changelog](CHANGELOG.md).
->
-> During reviews the add-on detects two things:
-> - **inactivity**, against thresholds learned from your own question and
->   answer times (robust median/MAD statistics)
-> - **switching away from Anki** to another app, after a 5 s grace period
->
-> Anki's own dialogs, card audio and progress dialogs don't count. Each
-> distraction gets a message, at most one every 30 s. One that starts during
-> that cooldown is delivered when it ends, if you're still distracted.
-> Optional reminders repeat while you stay distracted. Messages come in the
-> personality you choose, previewed in the settings: **Friendly** (default),
-> **Strict**, **Ruthless** (opt-in, profanity) or your own **custom** lines.
-> They appear as a small notice over Anki that never takes keyboard focus.
-> Spoken messages (offline text-to-speech) and OS notifications are
-> optional. The same menu starts a 1-, 5- or 10-minute break.
->
-> **In development (Phase 5, unreleased):** an opt-in **Focus Report**
-> (Tools → Anki Bully → Focus Report…) with your estimated focus, detected
-> distractions, review attempts and trends for today, 7 days, 30 days or all
-> time. Also opt-in: remembering learned timings across restarts. Both are
-> off by default, stay on this computer, and can be exported or deleted
-> (Settings → Your data). The numbers are estimates, defined in
-> [docs/ANALYTICS.md](docs/ANALYTICS.md). This is implemented and tested,
-> but not yet verified by hand, so the version stays 0.2.0.
+> **Status:** public beta preparation (v0.3.0). The current version is 0.2.0
+> and isn't on AnkiWeb yet. See the [changelog](CHANGELOG.md) and the
+> [roadmap](docs/ROADMAP.md).
 
-## Privacy in one paragraph
+## Features
 
-Anki Bully runs locally. It never uses your webcam, microphone or screen
-contents, never records keystrokes or which other apps or sites you use, never
-reads card content, and needs no account or cloud service. Focus detection
-only asks Qt whether Anki itself is the active application. Learned timings
-stay in memory unless you choose to remember them. Focus analytics are off
-unless you turn them on. Both are stored only in the add-on's own folder on
-this computer, never synced, and deletable. Speech is synthesized locally by
-your operating system. Your custom messages are never logged. Full details:
-[docs/PRIVACY.md](docs/PRIVACY.md).
+- **Inactivity detection that learns your pace.** Questions and answers get
+  separate thresholds learned from your own review times. Until it has enough
+  data, a fixed threshold (60 s by default) applies.
+- **Switching-away detection.** Leaving Anki for another app during a review
+  counts after a short grace period (5 s). Anki Bully only asks whether *Anki*
+  is the active app, never which other app you switched to.
+- **Four personalities:** Friendly, Strict, Ruthless and Custom (below).
+- **Gentle delivery.** A small notice over Anki that never takes keyboard
+  focus, at most one every 30 s by default. Optional: OS notifications, spoken
+  messages in your computer's own voice, repeat reminders, escalation.
+- **Breaks.** Tools → Anki Bully → Take a 1-, 5- or 10-minute break, and
+  nothing is detected until it's over.
+- **Focus Report (opt-in).** Your estimated focus time, detected
+  distractions, review attempts and trends for today, 7 days, 30 days or all
+  time.
+- **Settings window** with previews (Tools → Anki Bully → Settings…). No JSON
+  editing needed.
 
-## Platform support
+What it doesn't do: it doesn't watch you, doesn't detect your phone (a phone
+companion is a future idea, not part of this add-on), and can't tell whether
+you were really paying attention. See [Known limitations](#known-limitations).
 
-| | Status |
+## Installation
+
+Requires **Anki 25.07 or newer** on Windows, macOS or Linux. Nothing else to
+install: Anki provides everything the add-on uses.
+
+**From AnkiWeb** (once published): in Anki, Tools → Add-ons → Get Add-ons…,
+enter the add-on's code from its AnkiWeb page, then restart Anki.
+
+**From a file:** download `anki_bully-<version>.ankiaddon` from the
+[GitHub releases](https://github.com/johnivanov04/Anki-Bully/releases), check
+its SHA-256 checksum if you like (listed with the release), then Tools →
+Add-ons → Install from file… and restart Anki.
+
+Pick one way and stick with it: AnkiWeb and file installs live in different
+folders, so switching starts over with default settings and no saved data.
+
+## Getting started
+
+1. Start reviewing as usual. If you stop answering for a while, or switch to
+   another app, a short message appears over Anki.
+2. Open **Tools → Anki Bully → Settings…** to choose a personality, see
+   example messages, test the voice and notifications, and adjust timing.
+3. Need a pause? **Tools → Anki Bully → Take a 5-minute break.**
+4. Want numbers? Turn on **Save focus analytics** in Settings → Your data,
+   then open **Tools → Anki Bully → Focus Report…** after a few sessions.
+
+**Tools → Anki Bully → Enabled** switches the whole add-on off and on.
+
+## Personalities
+
+| | |
 |---|---|
-| Anki | 25.07 or newer (`min_point_version` 250700). |
-| macOS | **Verified** by hand on Anki 26.9.4: distraction detection, in-app notices, OS notifications, speech (also with another app in front), the Ruthless personality, and the settings window (every tab fits at the default size). Other checks in the [manual checklist](docs/DEVELOPMENT.md#manual-verification) are covered by automated tests, not yet by hand. |
-| Windows, Linux | **Not verified.** The code uses only cross-platform Qt and Anki APIs, but notifications, speech and the settings layout haven't been tried there. |
-| Phase 5 (unreleased) | Automated and headless-tested on macOS against Anki 26.9.4 and 25.7.5 (real SQLite, real Qt offscreen, isolated real-Anki runs). **Not yet verified by hand**, on any platform. |
-| Automated tests | Unit tests on Python 3.12 and 3.13. Type checks and Qt tests (settings window and Focus Report, offscreen) against `aqt` **25.7.5** and **26.9.4**. Isolated headless runs in a real Anki 26.9.4 (macOS build) and `aqt` 25.7.5. CI runs the same suite on Linux. |
-| Qt | PyQt6 via `aqt.qt`, plus `PyQt6.QtTextToSpeech` (bundled with Anki) for optional speech. |
-| Python | Anki bundles 3.13; local development uses 3.12. |
+| **Friendly** (default) | Encouraging, gentle reminders. |
+| **Strict** | Direct, firm accountability. No insults. |
+| **Ruthless** | Humorous insults and aggressive reminders, **with profanity**. Never used unless you pick it. No slurs, threats or self-harm references. |
+| **Custom** | Only your own messages (Settings → Personality → Your messages). Friendly ones fill in where you have none. |
 
-### Known limitations
+You can also add your own lines to any personality. Messages are always about
+the kind of distraction that happened (inactivity or switching away).
 
-- **OS notifications are experimental.** Each message is a separate
-  Notification Center entry, and an icon appears in the menu bar while
-  they're on.
-- **Learned timings start over** whenever Anki restarts or you switch
-  profiles, unless you turn on remembering them (Phase 5).
-- **Focus analytics are estimates.** "Focus" means no distraction was
-  detected, not measured attention; inactivity can be a hard card. Sessions
-  over midnight count for the day they started.
-- **Detection checks once a second**, and a focus loss is reported after its
-  grace period (5 s by default).
-- **Leaving Anki minimized but still active** (without clicking another app)
-  isn't a focus loss; inactivity detection still applies.
-- **Any Anki window in front** (Browse, Edit, …) pauses detection, however long
-  it stays open.
-- **Anki's own short notices** (for example "Card buried") replace an
-  in-app notice from Anki Bully, and the other way round.
-- **Adaptive parameters are provisional:** they're engineering defaults, not
-  yet calibrated against real usage.
+## Voice and notifications
 
-Full lists: [Known limitations](docs/ARCHITECTURE.md#known-limitations-phase-2)
-in the architecture notes.
+Both are off by default (Settings → Alerts):
 
-## Quick start (development)
+- **Read messages aloud** uses your operating system's built-in, offline
+  voices through Qt's text-to-speech. It never talks over card audio or
+  itself. Use **Test voice** to check it works on your computer. On Linux it
+  needs speech-dispatcher; if no voice is available, Anki Bully says so and
+  carries on without speech.
+- **OS notifications when Anki is in the background** (experimental) use
+  Qt's system-tray notifications, and show an Anki Bully icon in the menu bar
+  or tray during reviews. Use **Test notification**. If your desktop has no
+  tray (for example GNOME without an extension), the message is shown in Anki
+  when you come back instead. Your system's notification settings for Anki
+  apply.
+
+## Focus analytics
+
+Off by default. Turn on **Save focus analytics on this computer** in Settings
+→ Your data. The Focus Report then shows, per period:
+
+- study time, **estimated** focus time and focus rate
+- **detected** distraction incidents, and distractions per study hour
+- the longest estimated focus streak
+- review attempts (cards graded) and messages delivered
+- a trend chart, distractions by type, and how soon you resumed after a message
+- comparisons with the previous period, once both have enough data
+
+"Estimated focus" means study time in which no distraction was *detected*. It
+isn't measured attention, and a hard card can look like inactivity. Every
+number is defined in [docs/ANALYTICS.md](docs/ANALYTICS.md). From the same tab
+you can export everything as CSV or delete it.
+
+**Remember learned timings between sessions** (also off by default, and
+independent of analytics) keeps the adaptive inactivity timings when Anki
+restarts. Otherwise they're kept in memory and start over.
+
+## Privacy
+
+Anki Bully runs entirely on your computer.
+
+- **Never:** camera, microphone, screen capture, keystroke logging, or
+  tracking which apps or websites you use.
+- **No network** requests, no cloud services, no telemetry, no account.
+- **No flashcard content:** card and note content, deck names and card IDs
+  are never stored or logged. Only review timing is used.
+- **Opt-in storage only.** By default nothing is saved except your settings
+  (by Anki) and Anki's add-on log (timings and counts, never message text).
+  Focus analytics and remembered timings are stored only if you turn them
+  on: per profile, in the add-on's own folder, never synced, never in your
+  collection. Turning them off stops saving at once; delete them any time.
+- **Removal:** removing the add-on moves its folder, including any saved
+  data, to your system's Trash.
+
+Details: [docs/PRIVACY.md](docs/PRIVACY.md).
+
+## Platform compatibility
+
+| Platform | Status |
+|---|---|
+| **macOS** | Used and checked by hand on Anki 26.9.4: detection, notices, OS notifications, speech, settings, Focus Report and export. |
+| **Windows** | Automated tests only (in CI, offscreen, against Anki 25.7.5 and 26.9.4). Not yet checked by hand. Speech and notifications are untested there. |
+| **Linux** | Automated tests only (in CI, offscreen, against Anki 25.7.5 and 26.9.4). Not yet checked by hand. Speech needs speech-dispatcher; notifications need a system tray. |
+| **Anki versions** | 25.07 and newer. Automated tests cover 25.7.5 (Qt 6.9) and 26.9.4 (Qt 6.11). |
+
+Automated tests can't hear speech or see notifications. "Untested" above means
+nobody has confirmed them on that platform yet. Reports are very welcome.
+
+## Known limitations
+
+- **Estimates, not measurements.** A detected distraction isn't proof of
+  one, and the Focus Report can't measure attention or learning.
+- **Detection checks about once a second.** A switch away counts after its
+  grace period.
+- **Minimizing Anki without switching apps** isn't a switch away (inactivity
+  still applies). **Any Anki window in front** (Browse, Edit, …) pauses
+  detection.
+- **OS notifications are experimental**, and each one stays in your
+  system's notification history.
+- **Anki's own short notices** (for example "Card buried") replace Anki
+  Bully's notice, and vice versa.
+- **Saving settings that change detection** restarts the tracker. The card
+  on screen at that moment isn't counted in analytics.
+- **Sessions over midnight** count for the day they started.
+- **Adaptive parameters are provisional** engineering defaults.
+
+The full list is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#known-limitations-phase-2).
+
+## Troubleshooting
+
+- **No messages at all:** check Tools → Anki Bully → Enabled, then Settings
+  → Alerts → "Intervene when I get distracted". Detection pauses while
+  another Anki window (Browse, Edit) is in front and during a break.
+- **No voice:** Settings → Alerts → Test voice says why (for example "Voice is
+  unavailable: …"). On Linux, install `speech-dispatcher` and a voice
+  (`espeak-ng`), then restart Anki.
+- **No OS notification:** use Test notification. Allow notifications for
+  Anki in your system settings. Without a system tray, messages appear in
+  Anki when you return.
+- **Focus Report empty:** analytics are off by default (Settings → Your
+  data), and sessions shorter than 10 seconds aren't saved.
+- **The add-on log:** Anki keeps it in its data folder, under
+  `logs/addons/<add-on folder>/`. It holds timings and counts only, never
+  message text or card content, so it's safe to attach to a bug report.
+  - macOS: `~/Library/Application Support/Anki2`
+  - Windows: `%APPDATA%\Anki2`
+  - Linux: `~/.local/share/Anki2`
+
+## Feedback and bug reports
+
+Please use [GitHub issues](https://github.com/johnivanov04/Anki-Bully/issues).
+The bug report form asks for your Anki version, operating system and the
+add-on log. Feature ideas are welcome too. For security problems, see
+[SECURITY.md](SECURITY.md). To contribute code, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Development
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip      # pip >= 25.1 is needed for --group
-python -m pip install --group dev
-
+python3.12 -m venv .venv && source .venv/bin/activate
+python -m pip install --upgrade pip && python -m pip install --group dev
 ruff check . && ruff format --check . && mypy && pytest
+python tools/package_addon.py          # builds dist/anki_bully-<version>.ankiaddon
 ```
 
-To load the add-on into Anki on macOS, symlink the `anki_bully/` folder into
-Anki's add-ons folder. Step-by-step instructions are in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#loading-the-add-on-into-anki-macos).
-
-## Repository layout
-
-```
-CHANGELOG.md           Release notes
-anki_bully/            The add-on itself (this folder is what Anki loads)
-  __init__.py          Entry point; does nothing unless running inside Anki
-  core/                Pure Python logic; must never import aqt/anki/Qt
-    config.py          Typed, validated configuration
-    session.py         Session tracker: phases, timing, pauses, detection
-    adaptive.py        Robust median/MAD thresholds + rolling history
-    focus.py           Focus-loss detector with grace period
-    distraction.py     Unified distraction events + incident grouping
-    interventions.py   Intervention decisions: dedup, cooldown, escalation, delivery plan
-    messages.py        Personalities, message library, shuffle bags
-    breaks.py          Break timer
-    settings.py        Settings model: draft, validation, previews, privacy text
-    analytics.py       Focus analytics: per-session records (measurement contract)
-    report.py          Focus Report aggregation: periods, rates, trends, comparisons
-    storage.py         SQLite storage in user_files (the only module touching files)
-    common.py          Shared Clock / ReviewPhase types
-  integration/         Thin Anki/Qt glue; the only place that talks to Anki
-    addon.py           Setup/teardown, hook registration, live config reload
-    session_controller.py  Hook/signal callbacks, poll timer, breaks, logging
-    interventions.py   Executes intervention decisions (Qt-free, non-fatal)
-    delivery.py        Qt channels: Anki tooltip, tray notifications, text-to-speech
-    menu.py            Tools → Anki Bully menu (settings, report, on/off, breaks)
-    settings_dialog.py Native Qt settings window
-    previews.py        Test voice / test notification (isolated from reviews)
-    analytics.py       Per-profile local data and its storage worker thread
-    report_window.py   Native Qt Focus Report
-    data_actions.py    Export / delete / reset with confirmations
-    layout.py          Layout helpers shared by both windows
-  config.json          Default configuration (shown in Anki's config editor)
-  config.md            Help text for the config editor
-  manifest.json        Metadata for installs outside AnkiWeb
-  user_files/          Opt-in local data per profile (kept across updates, never synced)
-tests/                 pytest suite (fake clock/timers/aqt); runs without Anki
-tools/headless/        Isolated real-Anki test drivers (never touch your Anki)
-docs/                  Architecture, privacy, roadmap, development guide
-mobile/                Placeholder for future companion apps
-.github/workflows/     CI: Ruff, mypy, pytest on Python 3.12 and 3.13
-```
-
-## Documentation
-
-- [Architecture](docs/ARCHITECTURE.md): module boundaries and design decisions
-- [Privacy](docs/PRIVACY.md): what we will and will never collect
-- [Analytics](docs/ANALYTICS.md): what every Focus Report number means
-- [Roadmap](docs/ROADMAP.md): planned phases
-- [Changelog](CHANGELOG.md): what changed in each version
-- [Development](docs/DEVELOPMENT.md): setup, checks, loading into Anki, packaging
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (setup, real-Qt tests, isolated
+headless Anki runs, manual checklist), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[docs/RELEASE.md](docs/RELEASE.md) and [CLAUDE.md](CLAUDE.md) (rules for AI
+coding agents).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Anki Bully ships no third-party code: it runs inside Anki
+(AGPL-3.0) and uses the Qt/PyQt6 libraries Anki already includes. Development
+tools (pytest, Ruff, mypy) are MIT-licensed and aren't part of the add-on.

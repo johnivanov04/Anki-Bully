@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import tomllib
@@ -71,18 +72,14 @@ LOCAL_DATA = (
 def test_packages_leave_out_every_kind_of_local_data(tmp_path: Path) -> None:
     from tools.package_addon import build, package_files
 
-    addon = tmp_path / "anki_bully"
-    for name in ("__init__.py", "config.json", "config.md", "manifest.json", "core/x.py"):
-        (addon / name).parent.mkdir(parents=True, exist_ok=True)
-        (addon / name).write_text("x")
-    (addon / "user_files").mkdir()
-    (addon / "user_files" / "README.txt").write_text("x")
+    addon = _fake_addon(tmp_path)
     for name in LOCAL_DATA:
         (addon / name).parent.mkdir(parents=True, exist_ok=True)
         (addon / name).write_text("private")
     outside = tmp_path / "elsewhere.py"
     outside.write_text("not part of the add-on")
-    (addon / "linked.py").symlink_to(outside)
+    with contextlib.suppress(OSError):  # Windows without symlink rights: nothing to skip
+        (addon / "linked.py").symlink_to(outside)
     expected = [
         "__init__.py",
         "config.json",
@@ -93,7 +90,7 @@ def test_packages_leave_out_every_kind_of_local_data(tmp_path: Path) -> None:
     ]
     assert sorted(p.as_posix() for p in package_files(addon)) == expected
     target = tmp_path / "out.ankiaddon"
-    build(target, addon)
+    build(target, addon, None)
     import zipfile
 
     with zipfile.ZipFile(target) as archive:
@@ -152,3 +149,159 @@ def test_local_data_is_ignored_by_git() -> None:
         check=False,
     )
     assert kept.returncode == 1, "the README stays tracked"
+
+
+# -- Release builds (v0.3.0) ----------------------------------------------------------------------
+
+
+def _fake_addon(root: Path, version: str = "1.2.3") -> Path:
+    addon = root / "anki_bully"
+    (addon / "core").mkdir(parents=True)
+    (addon / "user_files").mkdir()
+    (addon / "__init__.py").write_text(f'__version__ = "{version}"\n')
+    (addon / "core" / "x.py").write_text("VALUE = 1\n")
+    (addon / "config.json").write_text("{}")
+    (addon / "config.md").write_text("help")
+    (addon / "user_files" / "README.txt").write_text("readme")
+    (addon / "manifest.json").write_text(
+        json.dumps(
+            {
+                "package": "anki_bully",
+                "name": "Anki Bully",
+                "human_version": version,
+                "min_point_version": 250700,
+            }
+        )
+    )
+    return addon
+
+
+def test_builds_are_reproducible_and_ignore_a_dev_installs_data(tmp_path: Path) -> None:
+    from tools.package_addon import build, check_archive, sha256
+
+    clean = _fake_addon(tmp_path / "clean")
+    dev = _fake_addon(tmp_path / "dev")
+    for name in LOCAL_DATA:
+        (dev / name).parent.mkdir(parents=True, exist_ok=True)
+        (dev / name).write_text("private")
+    (dev / "anki-bully-focus.csv").write_text("an export")
+    one, two, three = tmp_path / "1.ankiaddon", tmp_path / "2.ankiaddon", tmp_path / "3.ankiaddon"
+    build(one, clean, None)
+    build(two, clean, None)
+    build(three, dev, None)
+    assert sha256(one) == sha256(two) == sha256(three)
+    assert check_archive(one) == "1.2.3"
+    checksum = (tmp_path / "1.ankiaddon.sha256").read_text(encoding="ascii")
+    assert checksum == f"{sha256(one)}  1.ankiaddon\n"
+
+
+def test_mismatched_versions_or_broken_modules_are_refused(tmp_path: Path) -> None:
+    import pytest
+
+    from tools.package_addon import PackageError, build
+
+    addon = _fake_addon(tmp_path)
+    manifest = json.loads((addon / "manifest.json").read_text())
+    (addon / "manifest.json").write_text(json.dumps({**manifest, "human_version": "9.9.9"}))
+    with pytest.raises(PackageError, match="versions disagree"):
+        build(tmp_path / "x.ankiaddon", addon, None)
+    (addon / "manifest.json").write_text(json.dumps(manifest))
+    (addon / "core" / "x.py").write_text("def broken(:\n")
+    with pytest.raises(PackageError, match="doesn't compile"):
+        build(tmp_path / "x.ankiaddon", addon, None)
+    assert not (tmp_path / "x.ankiaddon.sha256").exists()
+
+
+def _zip(path: Path, entries: dict[str, bytes], *, symlink: str | None = None) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
+        if symlink:
+            info = zipfile.ZipInfo(symlink)
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, "../../outside")
+    return path
+
+
+GOOD_ENTRIES = {
+    "__init__.py": b'__version__ = "1.0.0"\n',
+    "config.json": b"{}",
+    "manifest.json": json.dumps(
+        {
+            "package": "anki_bully",
+            "name": "Anki Bully",
+            "human_version": "1.0.0",
+            "min_point_version": 250700,
+        }
+    ).encode(),
+    "user_files/README.txt": b"readme",
+}
+
+
+def test_archive_checks_catch_what_anki_or_privacy_would_reject(tmp_path: Path) -> None:
+    import pytest
+
+    from tools.package_addon import PackageError, check_archive
+
+    assert check_archive(_zip(tmp_path / "ok.ankiaddon", GOOD_ENTRIES)) == "1.0.0"
+    bad: dict[str, dict[str, bytes]] = {
+        "top-level folder": {f"anki_bully/{k}": v for k, v in GOOD_ENTRIES.items()},
+        "meta.json": {**GOOD_ENTRIES, "meta.json": b"{}"},
+        "local data": {**GOOD_ENTRIES, "user_files/profiles/k/analytics.sqlite3": b"x"},
+        "salt": {**GOOD_ENTRIES, "user_files/profile-key.salt": b"x"},
+        "cache file": {**GOOD_ENTRIES, "core/__pycache__/x.pyc": b"x"},
+        "unsafe path": {**GOOD_ENTRIES, "../evil.py": b"x"},
+        "unexpected file": {**GOOD_ENTRIES, "anki-bully-focus.csv": b"x"},
+        "manifest": {k: v for k, v in GOOD_ENTRIES.items() if k != "manifest.json"},
+        "versions differ": {**GOOD_ENTRIES, "__init__.py": b'__version__ = "2.0.0"\n'},
+    }
+    for reason, entries in bad.items():
+        with pytest.raises(PackageError):
+            check_archive(_zip(tmp_path / f"{reason}.ankiaddon", entries))
+    with pytest.raises(PackageError, match="symlink"):
+        check_archive(_zip(tmp_path / "link.ankiaddon", GOOD_ENTRIES, symlink="link.py"))
+
+
+def test_the_real_package_builds_and_checks(tmp_path: Path) -> None:
+    from tools.package_addon import build, check_archive
+
+    target = tmp_path / "anki_bully.ankiaddon"
+    files = build(target)
+    assert check_archive(target) == anki_bully.__version__
+    assert {f.as_posix() for f in files} >= {"__init__.py", "manifest.json", "config.json"}
+
+
+def test_a_clean_checkout_packages_the_same_files(tmp_path: Path) -> None:
+    """``git archive`` (what a fresh clone contains) gives a valid package too."""
+    import subprocess
+    import tarfile
+
+    import pytest
+
+    from tools.package_addon import build, check_archive
+
+    archive = tmp_path / "head.tar"
+    result = subprocess.run(
+        [
+            "git",
+            "archive",
+            "--format=tar",
+            "-o",
+            str(archive),
+            "HEAD",
+            "anki_bully",
+            "pyproject.toml",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:  # pragma: no cover - not a git checkout
+        pytest.skip("not a git checkout")
+    with tarfile.open(archive) as tar:
+        tar.extractall(tmp_path / "clean", filter="data")
+    target = tmp_path / "clean.ankiaddon"
+    build(target, tmp_path / "clean" / "anki_bully", tmp_path / "clean" / "pyproject.toml")
+    assert check_archive(target)

@@ -69,6 +69,8 @@ ACTION_TIMEOUT_SECONDS = 10.0
 the background (it isn't cancelled)."""
 CLOSE_TIMEOUT_SECONDS = 3.0
 """Longest a profile switch waits for pending writes."""
+UPDATE_HOLD_SECONDS = 60.0
+"""Longest writes are held for an add-on update before they go ahead anyway."""
 
 T = TypeVar("T")
 WallClock = Callable[[], datetime]
@@ -271,6 +273,9 @@ class ProfileData:
         before then are dropped when they reach the worker, so they can't recreate data."""
         self._timings_generation = 0
         """The same for saved timings (bumped when saving stops or timings are reset)."""
+        self._held: list[Callable[[], object]] | None = None
+        """Writes held while Anki updates the add-on (see :meth:`pause_for_update`)."""
+        self._held_since = 0.0
 
     # -- Settings ----------------------------------------------------------------------------
 
@@ -307,7 +312,7 @@ class ProfileData:
             else:
                 self._saved_revision = None
                 self._timings_generation += 1
-                self._worker.submit(self._delete_timing_files)
+                self._submit(self._delete_timing_files)
                 self._logger.info("Learned timings no longer saved; the saved copy was deleted.")
 
     # -- Session events (from the controller, UI thread) ----------------------------------------
@@ -427,11 +432,14 @@ class ProfileData:
         snapshot = {phase: list(self._history.samples(phase)) for phase in TIMED_PHASES}
         generation = self._timings_generation
 
-        def write() -> None:
-            if generation == self._timings_generation:
-                self._timing_store(create=True).save(snapshot)
+        def wanted() -> bool:
+            return generation == self._timings_generation
 
-        self._worker.submit(write)
+        def write() -> None:
+            if wanted():  # checked again just before committing, for in-flight saves
+                self._timing_store(create=True).save(snapshot, keep=wanted)
+
+        self._submit(write)
 
     def _delete_timing_files(self) -> bool:
         store = self._timings
@@ -475,20 +483,27 @@ class ProfileData:
         self._stale_marked = True
         generation = self._generation
 
+        def wanted() -> bool:
+            return generation == self._generation
+
         def write() -> None:
-            if generation != self._generation:
+            if not wanted():
                 return  # queued before collection stopped or the data was deleted
             store = self._analytics_store(create=True)
             if mark_stale:
                 marked = store.mark_interrupted()
                 if marked:
                     self._logger.info("Marked %d interrupted session(s) as incomplete.", marked)
-            self._row_ids[record_id] = store.save_session(record, self._row_ids.get(record_id))
+            # Checked again inside the transaction: an opt-out or deletion while this
+            # write is already running rolls it back.
+            row_id = store.save_session(record, self._row_ids.get(record_id), keep=wanted)
+            if row_id is not None:
+                self._row_ids[record_id] = row_id
             if store.health is StoreHealth.RECOVERED and not self._recovery_logged:
                 self._recovery_logged = True
                 self._logger.warning("Unreadable focus data was set aside; started a new file.")
 
-        self._worker.submit(write)
+        self._submit(write)
 
     # -- Report, export and deletion ---------------------------------------------------------------
 
@@ -606,6 +621,46 @@ class ProfileData:
 
     # -- Lifecycle -----------------------------------------------------------------------------
 
+    def pause_for_update(self) -> bool:
+        """Anki is about to replace the add-on's folder (an update from AnkiWeb or a file).
+
+        Closes the database files, so nothing is open while Anki moves
+        ``user_files`` aside and deletes the old folder (Windows refuses to
+        while files are open), and holds new writes until :meth:`resume_after_update`
+        (or :data:`UPDATE_HOLD_SECONDS`). Nothing is lost: held writes go
+        ahead afterwards, and files reopen when next needed. ``False`` if the
+        files couldn't be released in time.
+        """
+        if self._closed:
+            return True
+
+        def release() -> None:
+            for store in (self._analytics, self._timings):
+                if store is not None:
+                    store.close()  # reopened lazily by the next use
+
+        self._held = self._held if self._held is not None else []
+        self._held_since = self._clock()
+        try:
+            self._worker.call(release, ACTION_TIMEOUT_SECONDS)
+        except (TimeoutError, StorageError):
+            self._logger.warning("Couldn't release focus data files before the update.")
+            return False
+        return True
+
+    def resume_after_update(self) -> None:
+        held, self._held = self._held, None
+        for task in held or ():
+            self._worker.submit(task)
+
+    def _submit(self, task: Callable[[], object]) -> None:
+        if self._held is not None:
+            if self._clock() - self._held_since < UPDATE_HOLD_SECONDS:
+                self._held.append(task)
+                return
+            self.resume_after_update()  # the update never reported back; carry on
+        self._worker.submit(task)
+
     def close(self) -> None:
         """Save what's pending (the session record, learned timings) and stop the worker."""
         if self._closed:
@@ -614,6 +669,7 @@ class ProfileData:
             self.finish_pending_restart()
         if self._persist:
             self._save_timings()
+        self.resume_after_update()  # never drop held writes
         self._closed = True
 
         def shut() -> None:
@@ -660,6 +716,11 @@ def _health_note(health: StoreHealth) -> str | None:
         return "Earlier focus data couldn't be read and was set aside; new data is saved normally."
     if health is StoreHealth.NEWER_VERSION:
         return "This focus data was saved by a newer version of Anki Bully and can't be shown."
+    if health is StoreHealth.UNREADABLE:
+        return (
+            "Your saved focus data couldn't be read. It's left as it is: it's set aside the "
+            "next time a session is recorded, or you can delete it in Settings."
+        )
     return None
 
 

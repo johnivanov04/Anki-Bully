@@ -624,6 +624,8 @@ def test_data_actions_ask_first_and_report_back(
 
 
 def test_data_tab_shows_location_and_learning(app: Any, store: Store) -> None:
+    from pathlib import Path
+
     from anki_bully.core.common import ReviewPhase
 
     recorder = DataRecorder(stored=False)
@@ -631,7 +633,7 @@ def test_data_tab_shows_location_and_learning(app: Any, store: Store) -> None:
         recorder.history.add(ReviewPhase.QUESTION, 8.0)
     win = _data_window(store, recorder)
     try:
-        assert win._location.text() == "/data/profile"
+        assert win._location.text() == str(Path("/data/profile"))
         assert not win._export.isEnabled(), "nothing to export yet"
         assert not win._delete.isEnabled()
         assert "Questions: learned (25 timings)" in win._learning.text()
@@ -704,5 +706,18 @@ def test_slow_and_failed_actions_say_so_and_never_leave_stale_messages(
         assert win._status.text() == "", "an earlier result never lingers"
         win._export.click()
         assert win._status.text() == "Exported 3 sessions to a.csv."
+    finally:
+        win.close()
+
+
+def test_labels_showing_outside_text_never_render_html(app: Any, store: Store) -> None:
+    """File names, paths and hand-edited config values are shown as plain text."""
+    store.raw = {**EVERY_OPTION, "personality": "<b>bold</b>"}
+    win = _data_window(store, DataRecorder())
+    try:
+        for label in (win._status, win._location, *win._load_banner.findChildren(qt.QLabel)):
+            if label.text():
+                assert label.textFormat() == qt.Qt.TextFormat.PlainText
+        assert "<b>bold</b>" in win._load_banner.findChildren(qt.QLabel)[-1].text()
     finally:
         win.close()

@@ -383,6 +383,7 @@ class ReportWindow:
 
         self._status = QLabel()
         self._status.setWordWrap(True)
+        self._status.setTextFormat(Qt.TextFormat.PlainText)  # may show a chosen file's name
         self._status.setFont(self._note_font)
         self._status.setAccessibleName("Status")
         layout.addWidget(self._status)

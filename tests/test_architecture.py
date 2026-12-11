@@ -33,3 +33,17 @@ def test_core_has_modules() -> None:
 def test_core_does_not_import_anki_or_qt(path: Path) -> None:
     forbidden = _imported_top_level_modules(path) & FORBIDDEN_IN_CORE
     assert not forbidden, f"{path.name} imports {sorted(forbidden)}; keep Anki code in integration/"
+
+
+ANKI_PROVIDED = {"aqt", "anki", "PyQt6"}
+"""Everything the add-on may import beyond the standard library: Anki ships these."""
+
+
+@pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
+def test_no_third_party_runtime_dependencies(path: Path) -> None:
+    """Users install nothing but the add-on, so only the standard library and what
+    Anki itself provides may be imported."""
+    import sys
+
+    outside = _imported_top_level_modules(path) - set(sys.stdlib_module_names) - ANKI_PROVIDED
+    assert not outside, f"{path.name} imports {sorted(outside)}, which Anki doesn't provide"

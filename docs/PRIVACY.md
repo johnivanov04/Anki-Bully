@@ -137,16 +137,23 @@ memory. **Reset learned timings…** forgets them in memory and on disk.
 - **Kept across add-on updates** (Anki preserves `user_files`).
 - **Removing the add-on** moves its whole folder, including this data, to
   your system's Trash (Anki uses the Trash for add-on removal). Empty the
-  Trash to remove it for good.
+  Trash to remove it for good. Anki Bully stops the moment you remove it,
+  so it can't write anything afterwards. An add-on update keeps the data
+  (Anki preserves `user_files`); Anki moves the old program files to the
+  Trash.
+- **Reading never writes.** Opening the Focus Report or the Your data tab
+  opens the data read-only. With analytics off, nothing on disk changes,
+  even if a file turns out to be damaged.
 - **Deleting** removes the database file and every file SQLite keeps next
   to it (`-journal`, `-wal`, `-shm`), plus any copy set aside because it was
   unreadable. Saves still queued from before the deletion are dropped, so
   nothing from before it comes back. Deletion applies to the current
   profile only.
 - **Turning a store off** stops it at once. Saves still queued from before
-  are dropped, and turning Anki Bully off in the same step makes no final
-  save.
+  are dropped, a save already running is rolled back, and turning Anki
+  Bully off in the same step makes no final save.
 - **Exports** are written only to the file you choose in the save dialog.
+  A failed export never destroys a file it was replacing.
 - **Release packages never contain local data.** `tools/package_addon.py`
   includes only an allowlist of the add-on's own files, and Git ignores the
   data files.

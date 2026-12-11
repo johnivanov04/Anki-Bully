@@ -518,3 +518,18 @@ def test_profile_close_forgets_cooldown_and_counts() -> None:
     assert rig.engine.cooldown_remaining() == 0.0
     rig.distraction(1, session=2, advance=0)
     assert len(rig.shown) == 2
+
+
+# -- OS notification text (v0.3.0 audit) ---------------------------------------------------------
+
+
+def test_linux_notification_bodies_are_escaped_and_others_untouched() -> None:
+    from anki_bully.integration.delivery import notification_body
+
+    text = 'Focus! <a href="http://example.com"><img src="x"></a> & go'
+    linux = notification_body(text, "linux")
+    assert "<" not in linux
+    assert ">" not in linux
+    assert "&amp; go" in linux
+    for platform in ("darwin", "win32"):
+        assert notification_body(text, platform) == text

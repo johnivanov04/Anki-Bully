@@ -35,6 +35,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import hashlib
+import io
 import math
 import os
 import secrets
@@ -71,12 +72,23 @@ class StorageError(Exception):
     """A storage operation failed. The message never contains user content."""
 
 
+class _NewerVersionError(Exception):
+    """The database was written by a newer add-on version."""
+
+
+class _AbandonedError(Exception):
+    """A write was no longer wanted when it was about to commit (rolled back)."""
+
+
 class StoreHealth(StrEnum):
     OK = "ok"
     RECOVERED = "recovered"
     """The database was unreadable; it was set aside and a fresh one started."""
     NEWER_VERSION = "newer_version"
     """Written by a newer add-on version; left untouched."""
+    UNREADABLE = "unreadable"
+    """Found corrupted while only reading: left untouched (it's set aside, and a fresh
+    database started, only when something is written)."""
 
 
 # -- Locations ----------------------------------------------------------------------------------
@@ -164,6 +176,7 @@ class _Database:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._conn: sqlite3.Connection | None = None
+        self._writable = False
         self.health = StoreHealth.OK
 
     def _create(self, conn: sqlite3.Connection) -> None:
@@ -185,39 +198,65 @@ class _Database:
         self.close()
 
     def _connection(self, *, create: bool) -> sqlite3.Connection | None:
-        """An open, current-schema connection, or ``None`` (nothing stored / newer version)."""
-        if self._conn is not None:
-            return self._conn
-        if self.health is StoreHealth.NEWER_VERSION:
-            return None
-        if not create and not self.exists:
-            return None
+        """An open, current-schema connection, or ``None`` (nothing readable).
+
+        Without ``create`` the database is opened read-only, so reading can
+        never create, migrate, repair or set aside anything, whatever state the
+        file is in. Only a write (``create``) does those.
+        """
+        conn = self._conn
+        if conn is not None and (self._writable or not create):
+            return conn
+        if conn is not None:
+            self.close()  # read-only so far; now something needs writing
         try:
-            conn = self._open()
-        except sqlite3.DatabaseError as exc:
-            if not _is_corruption(exc):
-                raise StorageError(f"can't open the database ({type(exc).__name__})") from None
-            self._set_aside()
-            try:
-                conn = self._open()
-            except sqlite3.Error as retry:
-                raise StorageError(f"can't open the database ({type(retry).__name__})") from None
-            self.health = StoreHealth.RECOVERED
-        if conn is None:
+            if not create:
+                if self.health is StoreHealth.NEWER_VERSION or not self.exists:
+                    return None
+                try:
+                    conn = self._open(writable=False)
+                except sqlite3.DatabaseError as exc:
+                    if not _is_corruption(exc):
+                        raise
+                    self.health = StoreHealth.UNREADABLE
+                    return None
+            else:
+                try:
+                    conn = self._open(writable=True)
+                except sqlite3.DatabaseError as exc:
+                    if not _is_corruption(exc):
+                        raise
+                    self._set_aside()
+                    conn = self._open(writable=True)
+                    self.health = StoreHealth.RECOVERED
+        except _NewerVersionError:
             self.health = StoreHealth.NEWER_VERSION
             return None
+        except sqlite3.Error as exc:
+            raise StorageError(f"can't open the database ({type(exc).__name__})") from None
+        if conn is None:
+            return None
+        if self.health is StoreHealth.UNREADABLE:
+            self.health = StoreHealth.OK
         self._conn = conn
+        self._writable = create
         return conn
 
-    def _open(self) -> sqlite3.Connection | None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def _open(self, *, writable: bool) -> sqlite3.Connection | None:
+        """Open and check the file; ``None`` if read-only and not (yet) at this schema."""
+        if writable:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            target: str | Path = self.path
+        else:
+            target = f"{self.path.absolute().as_uri()}?mode=ro"
         # Each store is used by one worker thread; check_same_thread=False only lets
         # close() run from wherever the store is garbage-collected.
         conn = sqlite3.connect(
-            self.path,
+            target,
             timeout=BUSY_TIMEOUT_MS / 1000,
             isolation_level=None,
             check_same_thread=False,
+            uri=not writable,
         )
         try:
             conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
@@ -227,9 +266,11 @@ class _Database:
                 raise sqlite3.DatabaseError("database disk image is malformed")
             version = int(conn.execute("PRAGMA user_version").fetchone()[0])
             if version > self.schema_version:
-                conn.close()
-                return None
+                raise _NewerVersionError
             if version < self.schema_version:
+                if not writable:
+                    conn.close()
+                    return None  # empty or older: created or migrated by the first write
                 with _transaction(conn):
                     if version == 0:
                         self._create(conn)
@@ -419,13 +460,31 @@ class AnalyticsStore(_Database):
                 )
             return cursor.rowcount
 
-        return self._run(update, create=False, default=0)
+        # Part of saving a session (never a read), so it may open the file for writing.
+        return self._run(update, create=True, default=0)
 
-    def save_session(self, record: SessionRecord, row_id: int | None) -> int:
-        """Insert or replace a session record with its responses. Returns the row ID."""
+    def save_session(
+        self,
+        record: SessionRecord,
+        row_id: int | None,
+        *,
+        keep: Callable[[], bool] = lambda: True,
+    ) -> int | None:
+        """Insert or replace a session record with its responses. Returns the row ID.
+
+        ``keep`` is asked just before committing; if it says no (analytics were
+        turned off or deleted meanwhile), everything is rolled back and ``None``
+        returned, so even a write already under way can't outlive an opt-out.
+        """
         values = _session_values(record)
 
-        def write(conn: sqlite3.Connection) -> int:
+        def write(conn: sqlite3.Connection) -> int | None:
+            try:
+                return transact(conn)
+            except _AbandonedError:
+                return None
+
+        def transact(conn: sqlite3.Connection) -> int:
             with _transaction(conn):
                 rid = row_id
                 if rid is not None:
@@ -460,9 +519,11 @@ class AnalyticsStore(_Database):
                         for r in record.responses
                     ],
                 )
+                if not keep():
+                    raise _AbandonedError
             return rid
 
-        return self._run(write, create=True, default=-1)
+        return self._run(write, create=True, default=None)
 
     def sessions(self, span: DateRange) -> list[SessionRow]:
         return [row for _id, row in self._sessions_with_ids(span)]
@@ -530,22 +591,49 @@ class AnalyticsStore(_Database):
         no_rows: list[tuple[Any, ...]] = []
         for response in self._run(per_session, create=False, default=no_rows):
             by_session.setdefault(int(response[0]), []).append(response)
-        # Written in place (not via a temporary file): on macOS the add-on may only
-        # write the very file the user chose in the save dialog.
-        opened = False
-        try:
-            with target.open("w", newline="", encoding="utf-8") as handle:
-                opened = True
-                writer = csv.writer(handle)
-                writer.writerow(CSV_COLUMNS)
-                for session_id, row in sessions:
-                    writer.writerow(_csv_row(row, by_session.get(session_id, [])))
-        except OSError as exc:
-            if opened:  # don't leave a truncated file that looks like an export
-                with contextlib.suppress(OSError):
-                    target.unlink()
-            raise StorageError(f"can't write the export ({type(exc).__name__})") from None
+        if self.health is StoreHealth.UNREADABLE:
+            raise StorageError("the saved focus data couldn't be read")
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer)
+        writer.writerow(CSV_COLUMNS)
+        for session_id, row in sessions:
+            writer.writerow(_csv_row(row, by_session.get(session_id, [])))
+        write_file_safely(target, buffer.getvalue().encode("utf-8"), "the export")
         return len(sessions)
+
+
+def write_file_safely(target: Path, data: bytes, what: str) -> None:
+    """Replace ``target``'s contents with ``data``, restoring what was there if that fails.
+
+    Written in place, not through a temporary file and a rename: on macOS the
+    add-on may only write the very file the user chose in the save dialog.
+    Everything is prepared in memory first, so only the file write itself can
+    fail. If it does, the previous contents are written back (or a new,
+    partial file is removed), so a failed export never destroys or truncates a
+    file the user chose to replace.
+    """
+    try:
+        original: bytes | None = target.read_bytes()
+    except FileNotFoundError:
+        original = None
+    except OSError as exc:  # can't read it back, so don't risk replacing it
+        raise StorageError(f"can't write {what} ({type(exc).__name__})") from None
+    try:
+        _write_bytes(target, data)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            if original is None:
+                target.unlink()
+            else:
+                _write_bytes(target, original)
+        raise StorageError(f"can't write {what} ({type(exc).__name__})") from None
+
+
+def _write_bytes(target: Path, data: bytes) -> None:
+    with target.open("wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def _date_filter(column: str, span: DateRange) -> tuple[str, tuple[str, ...]]:
@@ -681,17 +769,31 @@ class TimingStore(_Database):
         empty: dict[ReviewPhase, list[float]] = {phase: [] for phase in TIMED_PHASES}
         return self._run(read, create=False, default=(empty, 0))
 
-    def save(self, samples: Mapping[ReviewPhase, Sequence[float]]) -> None:
-        def write(conn: sqlite3.Connection) -> None:
-            with _transaction(conn):
-                conn.execute("DELETE FROM samples")
-                conn.executemany(
-                    "INSERT INTO samples (phase, position, seconds) VALUES (?, ?, ?)",
-                    [
-                        (phase.value, position, value)
-                        for phase, values in samples.items()
-                        for position, value in enumerate(values)
-                    ],
-                )
+    def save(
+        self,
+        samples: Mapping[ReviewPhase, Sequence[float]],
+        *,
+        keep: Callable[[], bool] = lambda: True,
+    ) -> bool:
+        """Replace the saved timings. ``False`` if ``keep`` said no just before
+        committing (saving was turned off or reset meanwhile): nothing changed."""
 
-        self._run(write, create=True, default=None)
+        def write(conn: sqlite3.Connection) -> bool:
+            try:
+                with _transaction(conn):
+                    conn.execute("DELETE FROM samples")
+                    conn.executemany(
+                        "INSERT INTO samples (phase, position, seconds) VALUES (?, ?, ?)",
+                        [
+                            (phase.value, position, value)
+                            for phase, values in samples.items()
+                            for position, value in enumerate(values)
+                        ],
+                    )
+                    if not keep():
+                        raise _AbandonedError
+            except _AbandonedError:
+                return False
+            return True
+
+        return self._run(write, create=True, default=False)

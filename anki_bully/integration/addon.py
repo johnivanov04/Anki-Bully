@@ -214,6 +214,7 @@ def setup(mw: AnkiQt, module: str, *, clock: Clock = time.monotonic) -> AddonCon
     mw.addonManager.setConfigUpdatedAction(module, _on_config_updated)
     # Add-ons → Config opens the settings window; Shift-click keeps Anki's JSON editor.
     mw.addonManager.setConfigAction(module, _on_config_button)
+    _register_lifecycle_hooks()
     menu = AddonMenu(
         mw,
         MenuActions(
@@ -239,6 +240,7 @@ def teardown(reason: EndReason = EndReason.RECONFIGURED) -> None:
     are per profile, not per installation).
     """
     global _menu, _speaker, _tray, _active_config, _context
+    _unregister_lifecycle_hooks()
     _close_settings_window()
     _close_report_window()
     _teardown_tracking(reason)
@@ -825,6 +827,67 @@ def _close_settings_window() -> None:
     window, _settings_window = _settings_window, None
     if window is not None and window.is_open:
         window.close()
+
+
+# -- Add-on updates and removal ----------------------------------------------------------------
+# These belong to the add-on as a whole, not to a review session, so they live here
+# (registered by setup(), removed by teardown()) rather than on the controller, and
+# stay registered while the add-on is switched off.
+
+
+def _on_addon_will_install(manager: Any, module: str) -> None:
+    """Anki is about to update this add-on: let go of open files (see ProfileData)."""
+    if _context is None or module != _context.module:
+        return
+    data = _profile_data
+    if data is not None:
+        released = data.pause_for_update()
+        _context.logger.info(
+            "Add-on update: focus data files %s.", "released" if released else "still busy"
+        )
+
+
+def _on_addon_did_install(manager: Any, module: str) -> None:
+    if _context is None or module != _context.module:
+        return
+    if _profile_data is not None:
+        _profile_data.resume_after_update()
+
+
+def _on_addons_will_delete(dialog: Any, ids: list[str]) -> None:
+    """The user is removing this add-on: stop completely, so nothing writes afterwards."""
+    if _context is None or _context.module not in ids:
+        return
+    _context.logger.info("Anki Bully is being removed; stopping now.")
+    teardown()
+
+
+_lifecycle_hooks_registered = False
+
+
+def _register_lifecycle_hooks() -> None:
+    global _lifecycle_hooks_registered
+    from aqt import gui_hooks
+
+    _lifecycle_hooks_registered = True
+    gui_hooks.addon_manager_will_install_addon.append(_on_addon_will_install)
+    gui_hooks.addon_manager_did_install_addon.append(_on_addon_did_install)
+    gui_hooks.addons_dialog_will_delete_addons.append(_on_addons_will_delete)
+
+
+def _unregister_lifecycle_hooks() -> None:
+    global _lifecycle_hooks_registered
+    if not _lifecycle_hooks_registered:
+        return  # teardown() without setup(): nothing to remove (and maybe no aqt)
+    _lifecycle_hooks_registered = False
+    from aqt import gui_hooks
+
+    with contextlib.suppress(ValueError):
+        gui_hooks.addon_manager_will_install_addon.remove(_on_addon_will_install)
+    with contextlib.suppress(ValueError):
+        gui_hooks.addon_manager_did_install_addon.remove(_on_addon_did_install)
+    with contextlib.suppress(ValueError):
+        gui_hooks.addons_dialog_will_delete_addons.remove(_on_addons_will_delete)
 
 
 def _register_hooks(controller: ReviewSessionController) -> None:
