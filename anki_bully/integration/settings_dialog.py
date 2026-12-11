@@ -50,6 +50,7 @@ from aqt.qt import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QStyle,
@@ -79,6 +80,7 @@ from .layout import (
     SPACING,
     apply_size,
     escape,
+    fit_minimum_width,
     fit_size,
     scroll_with_more,
 )
@@ -136,6 +138,7 @@ class SettingsWindow:
         self._preview: MessagePreview | None = None
         self._sample_texts: list[str] = []
         self._more_buttons: list[QToolButton] = []
+        self._scroll_areas: list[QScrollArea] = []
 
         dialog = QDialog(parent)
         self._dialog = dialog
@@ -249,6 +252,9 @@ class SettingsWindow:
 
     def show(self) -> None:
         self._dialog.show()
+        # Fonts and styles differ by platform (Windows needs more width than macOS):
+        # never let the window get narrower than its widest tab needs.
+        fit_minimum_width(self._dialog, self._scroll_areas, MINIMUM_SIZE[0])
         if self._save_button is not None:
             self._save_button.setDefault(True)
 
@@ -974,6 +980,9 @@ class SettingsWindow:
             page, self._note_font, "More settings below. Click or scroll to see them."
         )
         self._more_buttons.append(more)
+        area = container.findChild(QScrollArea)
+        if area is not None:
+            self._scroll_areas.append(area)
         return container
 
 

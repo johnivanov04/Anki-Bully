@@ -25,7 +25,6 @@ Design notes (the Phase 4.1 lessons):
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -48,7 +47,7 @@ from aqt.qt import (
     QProgressBar,
     QPushButton,
     QRectF,
-    QResizeEvent,
+    QScrollArea,
     QSize,
     QSizePolicy,
     QStyle,
@@ -80,6 +79,7 @@ from .layout import (
     PAGE_MARGINS,
     SPACING,
     apply_size,
+    fit_minimum_width,
     heading_font,
     note_font,
     scroll_with_more,
@@ -370,15 +370,19 @@ class ReportWindow:
         self._banner, self._banner_text = self._make_banner()
         layout.addWidget(self._banner)
 
-        content = _ResizingPage(lambda: self._reflow_tiles())
+        content = QWidget()
         layout_content = QVBoxLayout(content)
         layout_content.setContentsMargins(*PAGE_MARGINS)
         layout_content.setSpacing(SPACING)
         self._content = content
         self._build_content(layout_content)
         container, self._more = scroll_with_more(
-            content, self._note_font, "More of the report below. Click or scroll to see it."
+            content,
+            self._note_font,
+            "More of the report below. Click or scroll to see it.",
+            on_resize=lambda width: self._reflow_tiles(width=width),
         )
+        self._area = container.findChild(QScrollArea)
         layout.addWidget(container, 1)
 
         self._status = QLabel()
@@ -431,6 +435,12 @@ class ReportWindow:
 
     def show(self) -> None:
         self._dialog.show()
+        # The narrowest the report can get: tiles in one column, everything else at
+        # its minimum. Fonts and styles differ by platform, so it's measured.
+        if self._area is not None:
+            self._reflow_tiles(columns=1)
+            fit_minimum_width(self._dialog, [self._area], MINIMUM_SIZE[0])
+        self._reflow_tiles(force=True)
 
     def bring_to_front(self) -> None:
         self._dialog.show()
@@ -713,9 +723,17 @@ class ReportWindow:
             "data can keep them."
         )
 
-    def _reflow_tiles(self, *, force: bool = False) -> None:
-        width = self._content.width()
-        columns = 4 if width >= TILE_MIN_WIDTH * 4 else 2 if width >= TILE_MIN_WIDTH * 2 else 1
+    def _reflow_tiles(
+        self, *, force: bool = False, columns: int | None = None, width: int | None = None
+    ) -> None:
+        if columns is None:
+            # From the visible width, not the page's: the page can't get narrower
+            # than the current columns need, so it would keep them forever.
+            if width is None:
+                area = getattr(self, "_area", None)
+                viewport = area.viewport() if area is not None else None
+                width = viewport.width() if viewport is not None else self._content.width()
+            columns = self._columns_for(width)
         if columns == self._columns and not force:
             return
         self._columns = columns
@@ -725,6 +743,22 @@ class ReportWindow:
             self._tile_grid.addWidget(tile.widget, index // columns, index % columns)
         for column in range(4):
             self._tile_grid.setColumnStretch(column, 1 if column < columns else 0)
+        layout = self._content.layout()
+        if layout is not None:
+            layout.activate()  # the new minimum, before the scroll area sizes the page
+
+    def _columns_for(self, width: int) -> int:
+        """The most columns (4, 2 or 1) that fit ``width``: at least
+        :data:`TILE_MIN_WIDTH` each, and never narrower than the tiles need
+        (which depends on the platform's fonts)."""
+        margins = self._content.contentsMargins()
+        available = width - margins.left() - margins.right()
+        spacing = max(0, self._tile_grid.horizontalSpacing())
+        needed = max(TILE_MIN_WIDTH, *(t.widget.minimumSizeHint().width() for t in self._tiles))
+        for columns in (4, 2):
+            if columns * needed + (columns - 1) * spacing <= available:
+                return columns
+        return 1
 
     @property
     def tile_columns(self) -> int:
@@ -762,18 +796,6 @@ class ReportWindow:
         row.addWidget(text, 1)
         banner.setVisible(False)
         return banner, text
-
-
-class _ResizingPage(QWidget):  # type: ignore[misc, unused-ignore]
-    """The report's content page; tells the window when its width changes."""
-
-    def __init__(self, on_resize: Callable[[], None]) -> None:
-        super().__init__()
-        self._on_resize = on_resize
-
-    def resizeEvent(self, event: QResizeEvent | None) -> None:  # noqa: N802 (Qt API name)
-        super().resizeEvent(event)
-        self._on_resize()
 
 
 def _column(widget: QWidget) -> QVBoxLayout:

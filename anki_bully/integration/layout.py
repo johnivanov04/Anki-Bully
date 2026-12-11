@@ -9,7 +9,19 @@ clipped. Only imported inside Anki (and by Qt tests).
 
 from __future__ import annotations
 
-from aqt.qt import QFont, QLabel, QScrollArea, Qt, QToolButton, QVBoxLayout, QWidget
+from collections.abc import Callable, Sequence
+
+from aqt.qt import (
+    QFont,
+    QLabel,
+    QResizeEvent,
+    QScrollArea,
+    QStyle,
+    Qt,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 SCREEN_FRACTION = (0.9, 0.85)
 """Never start larger than this share of the screen's available area."""
@@ -45,6 +57,48 @@ def apply_size(window: QWidget, preferred: tuple[int, int], minimum: tuple[int, 
         size, smallest = fit_size(preferred, minimum, (area.width(), area.height()))
     window.setMinimumSize(*smallest)
     window.resize(*size)
+
+
+def fit_minimum_width(window: QWidget, areas: Sequence[QScrollArea], minimum_width: int) -> int:
+    """Raise ``window``'s minimum width to what its scrolling pages need.
+
+    The pages never scroll sideways, so a window narrower than its widest
+    page's minimum would clip controls out of reach. That minimum depends on
+    the platform's fonts and style: Windows and larger system text need more
+    than macOS at its defaults. So the minimum is measured, never below
+    ``minimum_width`` and never wider than the screen allows. Call it once the
+    window is shown (its layout has run). Returns the minimum width applied.
+    """
+    layout = window.layout()
+    if layout is not None:
+        layout.activate()
+    shown = [area for area in areas if area.isVisible()] or list(areas)
+    if not shown:
+        return minimum_width
+    # Everything around the scroll area, measured on its full width (whether or not
+    # its scroll bar happens to be showing); then room for a scroll bar is reserved,
+    # since any page may need one.
+    area = shown[0]
+    chrome: int = window.width() - area.width()
+    style = window.style()
+    scrollbar: int = style.pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent) if style else 16
+    bar = area.verticalScrollBar()
+    if bar is not None:
+        scrollbar = max(scrollbar, bar.sizeHint().width())
+    widest: int = 0
+    for area in areas:
+        page = area.widget()
+        if page is not None:
+            page.ensurePolished()
+            widest = max(widest, page.minimumSizeHint().width())
+    needed: int = max(minimum_width, widest + chrome + scrollbar)
+    screen = window.screen()
+    if screen is not None:
+        needed = min(needed, int(screen.availableGeometry().width() * SCREEN_FRACTION[0]))
+    window.setMinimumWidth(needed)
+    if window.width() < needed:
+        window.resize(needed, window.height())
+    return needed
 
 
 def heading_font(widget: QWidget, scale: float = 1.0) -> QFont:
@@ -92,9 +146,33 @@ def section(
     return body
 
 
-def scroll_with_more(content: QWidget, font: QFont, tip: str) -> tuple[QWidget, QToolButton]:
-    """A vertically scrolling page with a "More below" button while content is clipped."""
-    area = QScrollArea()
+class _ScrollArea(QScrollArea):  # type: ignore[misc, unused-ignore]
+    """A scroll area that reports the width about to become available, *before* it
+    sizes its page, so the page can adapt first (and is then sized once, correctly)."""
+
+    def __init__(self, on_resize: Callable[[int], None] | None) -> None:
+        super().__init__()
+        self._on_resize = on_resize
+
+    def resizeEvent(self, event: QResizeEvent | None) -> None:  # noqa: N802 (Qt API name)
+        # By now Qt has already laid out the viewport at its new size; the page
+        # is fitted to it in super().resizeEvent().
+        viewport = self.viewport()
+        if self._on_resize is not None and viewport is not None:
+            self._on_resize(viewport.width())
+        super().resizeEvent(event)
+
+
+def scroll_with_more(
+    content: QWidget, font: QFont, tip: str, on_resize: Callable[[int], None] | None = None
+) -> tuple[QWidget, QToolButton]:
+    """A vertically scrolling page with a "More below" button while content is clipped.
+
+    ``on_resize(width)`` is called whenever the visible area changes size, with
+    its new width, before the page is fitted to it (the page itself can't get
+    narrower than its own minimum, so its size isn't a usable signal).
+    """
+    area = _ScrollArea(on_resize)
     area.setWidgetResizable(True)
     area.setFrameShape(QScrollArea.Shape.NoFrame)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

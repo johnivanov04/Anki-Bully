@@ -88,6 +88,16 @@ and learned timings carry over to later updates too.
 
 ### Fixed (release readiness review)
 
+- **Windows and large text: controls cut off at the smallest window size.**
+  Both windows had a fixed minimum width (420 px), but long checkbox labels
+  and label-plus-menu rows need more with Windows' larger text, or with a
+  large system font. Pages never scroll sideways, so those controls were cut
+  off. The minimum width now follows what the content needs. The Focus
+  Report's tiles also reflow by the width actually visible; they could stay
+  in four columns forever. Found by the first Windows CI run.
+- **A data folder that isn't a folder** is reported as unreadable on every
+  platform. Windows used to report "nothing stored".
+
 - **Updates and removal on Windows.** Anki moves `user_files` aside and
   deletes the add-on folder when updating or removing it, and Windows refuses
   while files are open. Before an update, Anki Bully now closes its database

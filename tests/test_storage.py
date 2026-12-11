@@ -566,3 +566,12 @@ def test_storage_error_messages_never_contain_paths(store: AnalyticsStore, tmp_p
         store.export_csv(tmp_path / "missing" / "secret-folder" / "out.csv")
     assert "secret-folder" not in str(caught.value)
     assert str(tmp_path) not in str(caught.value)
+
+
+def test_a_data_folder_that_isnt_a_folder_is_an_error_everywhere(tmp_path: Path) -> None:
+    """Same result on every platform (Windows reported "nothing stored" before)."""
+    user_files = tmp_path / "user_files"
+    user_files.write_text("not a folder")
+    for create in (False, True):
+        with pytest.raises(StorageError, match="isn't a folder"):
+            profile_dir(user_files, "User 1", create=create)

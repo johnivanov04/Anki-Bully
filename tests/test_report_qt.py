@@ -378,3 +378,41 @@ def test_dark_palette_keeps_text_readable(app: Any, source: Source) -> None:
         win.close()
     finally:
         app.setPalette(original)
+
+
+# -- Larger text (Windows CI found this; also large system fonts) ----------------------------------
+
+
+@pytest.fixture
+def large_text(app: Any) -> Iterator[None]:
+    original = qt.QFont(app.font())
+    bigger = qt.QFont(original)
+    bigger.setPointSizeF(original.pointSizeF() * 1.6)
+    app.setFont(bigger)
+    yield
+    app.setFont(original)
+
+
+def test_tiles_reflow_from_the_visible_width_with_large_text(
+    app: Any, source: Source, large_text: None
+) -> None:
+    """Choosing columns from the page's own width kept four columns forever once
+    four columns were wider than the threshold (seen with Windows' larger text)."""
+    win = ReportWindow(None, source.hooks())
+    win.show()
+    try:
+        win.dialog.resize(1000, 900)
+        app.processEvents()
+        assert win.tile_columns == 4
+        win.dialog.resize(win.dialog.minimumSize())
+        app.processEvents()
+        app.processEvents()
+        assert win.tile_columns <= 2
+        area = win.dialog.findChild(qt.QScrollArea)
+        assert area is not None
+        page, viewport = area.widget(), area.viewport()
+        assert page is not None
+        assert viewport is not None
+        assert page.width() <= viewport.width(), "nothing clipped at the minimum size"
+    finally:
+        win.close()

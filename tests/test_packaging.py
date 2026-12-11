@@ -129,11 +129,12 @@ def test_local_data_is_ignored_by_git() -> None:
         "anki-bully-focus.csv",
         "anki_bully.ankiaddon",
     ]
+    # NUL-separated bytes (-z): a text-mode pipe on Windows turns "\n" into "\r\n",
+    # and git would then check paths ending in "\r" (seen on Windows CI).
     result = subprocess.run(
-        ["git", "check-ignore", "--no-index", "--stdin"],
-        input="\n".join(paths),
+        ["git", "check-ignore", "--no-index", "--stdin", "-z"],
+        input=b"\0".join(p.encode() for p in paths) + b"\0",
         capture_output=True,
-        text=True,
         cwd=ROOT,
         check=False,
     )
@@ -141,7 +142,8 @@ def test_local_data_is_ignored_by_git() -> None:
         import pytest
 
         pytest.skip("not a git checkout")
-    assert sorted(result.stdout.split()) == sorted(paths)
+    ignored = [p.decode() for p in result.stdout.split(b"\0") if p]
+    assert sorted(ignored) == sorted(paths)
     kept = subprocess.run(
         ["git", "check-ignore", "--no-index", "anki_bully/user_files/README.txt"],
         capture_output=True,

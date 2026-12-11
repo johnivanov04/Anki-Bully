@@ -101,6 +101,11 @@ def profile_key(salt: str, profile_name: str) -> str:
 
 def profile_dir(user_files: Path, profile_name: str, *, create: bool) -> Path | None:
     """This profile's folder. Without ``create``, ``None`` if nothing was stored yet."""
+    # Checked explicitly: reading a file *inside* a regular file fails differently by
+    # platform (NotADirectoryError on macOS and Linux, FileNotFoundError on Windows,
+    # which would look like "nothing stored yet").
+    if user_files.exists() and not user_files.is_dir():
+        raise StorageError("the add-on's data folder isn't a folder")
     salt_path = user_files / SALT_FILE
     try:
         salt = salt_path.read_text(encoding="ascii").strip()

@@ -577,8 +577,13 @@ window.
   get them. The exact algorithm is documented under "Adaptive inactivity
   detection" above.
 - **Size:** the window opens at 600×580, capped at 90%×85% of the screen's
-  available area (`fit_size`), with a 420×340 minimum that also shrinks on
-  tiny screens. Every tab fits at the default size (checked offscreen).
+  available area (`fit_size`). The minimum is 420×340, raised when shown to
+  what the widest tab actually needs (`fit_minimum_width`): fonts and styles
+  differ by platform, and Windows and larger system text need more width than
+  macOS at its defaults. The minimum is still capped by the screen. Every tab
+  fits at the default size (checked offscreen, and natively on macOS). The
+  Focus Report does the same, and chooses its tile columns from the visible
+  width and the tiles' real minimum.
 - **Scrolling:** tabs scroll only vertically. Whenever content is clipped, a
   "More below ↓" button appears at the bottom of the tab; it scrolls down a
   page and disappears at the end. macOS overlay scroll bars are otherwise

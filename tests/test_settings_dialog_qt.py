@@ -721,3 +721,45 @@ def test_labels_showing_outside_text_never_render_html(app: Any, store: Store) -
         assert "<b>bold</b>" in win._load_banner.findChildren(qt.QLabel)[-1].text()
     finally:
         win.close()
+
+
+# -- Larger text (Windows CI found this; also large system fonts) ----------------------------------
+
+
+@pytest.fixture
+def large_text(app: Any) -> Iterator[None]:
+    """Text about 1.6x larger, like Windows (96+ DPI) or a large system font size."""
+    original = qt.QFont(app.font())
+    bigger = qt.QFont(original)
+    bigger.setPointSizeF(original.pointSizeF() * 1.6)
+    app.setFont(bigger)
+    yield
+    app.setFont(original)
+
+
+def test_no_tab_is_clipped_at_the_minimum_size_with_large_text(
+    app: Any, store: Store, large_text: None
+) -> None:
+    """The minimum width follows the content, so nothing is cut off out of reach."""
+    win = SettingsWindow(None, _hooks(store))
+    win.show()
+    try:
+        assert win.dialog.minimumWidth() > settings_dialog.MINIMUM_SIZE[0], "measured, not fixed"
+        win.dialog.resize(win.dialog.minimumSize())
+        for index, area in enumerate(_scroll_areas(win)):
+            win._tabs.setCurrentIndex(index)
+            app.processEvents()
+            page, viewport = area.widget(), area.viewport()
+            assert page is not None
+            assert viewport is not None
+            assert page.width() <= viewport.width(), index
+    finally:
+        win.close()
+
+
+def test_the_minimum_width_stays_compact_with_normal_text(window: SettingsWindow) -> None:
+    screen = window.dialog.screen()
+    assert screen is not None
+    cap = int(screen.availableGeometry().width() * settings_dialog.SCREEN_FRACTION[0])
+    assert window.dialog.minimumWidth() <= max(settings_dialog.MINIMUM_SIZE[0], cap)
+    assert window.dialog.minimumWidth() < settings_dialog.PREFERRED_SIZE[0]
