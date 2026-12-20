@@ -33,6 +33,7 @@ from anki_bully.integration import data_actions, report_window  # noqa: E402
 from anki_bully.integration.addon import DataHooks, ReportHooks  # noqa: E402
 from anki_bully.integration.analytics import DataStatus, ReportResult  # noqa: E402
 from anki_bully.integration.report_window import ReportWindow, tile_values  # noqa: E402
+from tests import qt_layout  # noqa: E402
 
 TODAY = date(2026, 3, 10)
 FL, IA = DistractionKind.FOCUS_LOSS, DistractionKind.INACTIVITY
@@ -332,21 +333,50 @@ def test_closing_reports_once(window: ReportWindow, source: Source) -> None:
     assert not window.is_open
 
 
-def test_fits_small_screens_and_reflows(app: Any, window: ReportWindow) -> None:
-    window.dialog.resize(1000, 900)
-    app.processEvents()
-    assert window.tile_columns == 4
-    window.dialog.resize(window.dialog.minimumSize())
-    app.processEvents()
-    app.processEvents()  # the tiles reflow, then the page shrinks to the viewport
-    assert window.tile_columns <= 2
+def _area(window: ReportWindow) -> Any:
     area = window.dialog.findChild(qt.QScrollArea)
     assert area is not None
+    return area
+
+
+def _resize(app: Any, window: ReportWindow, width: int, height: int = 700) -> None:
+    window.dialog.resize(max(width, window.dialog.minimumWidth()), height)
+    app.processEvents()
+    app.processEvents()  # the tiles reflow, then the page settles
+
+
+def _width_for_columns(window: ReportWindow, columns: int) -> int:
+    """A window width at which ``columns`` tiles fit side by side, from the tiles'
+    own minimum widths (which depend on the platform's fonts and style)."""
+    tile = max(
+        report_window.TILE_MIN_WIDTH, *(t.widget.minimumSizeHint().width() for t in window._tiles)
+    )
+    spacing = window._tile_grid.horizontalSpacing()
+    margins = window._content.contentsMargins()
+    content = columns * tile + (columns - 1) * spacing + margins.left() + margins.right()
+    chrome = window.dialog.width() - _area(window).viewport().width()
+    return int(content + chrome + 4)
+
+
+def _tiles_fit(window: ReportWindow) -> None:
+    """The most columns that fit: wider ones would squeeze the tiles."""
+    area = _area(window)
+    assert qt_layout.clipped(area) == []
+    width = area.viewport().width()
+    assert window.tile_columns == window._columns_for(width)
+    for tile in window._tiles:
+        assert tile.widget.width() >= tile.widget.minimumSizeHint().width()
+
+
+def test_fits_small_screens_and_reflows(app: Any, window: ReportWindow) -> None:
+    _resize(app, window, _width_for_columns(window, 4))
+    assert window.tile_columns == 4
+    _tiles_fit(window)
+    _resize(app, window, window.dialog.minimumWidth())
+    assert window.tile_columns < 4
+    _tiles_fit(window)
+    area = _area(window)
     assert area.horizontalScrollBarPolicy() == qt.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-    page, viewport = area.widget(), area.viewport()
-    assert page is not None
-    assert viewport is not None
-    assert page.width() <= viewport.width()
     assert visible(window._more), "clipped content is discoverable"
     window._more.click()
     bar = area.verticalScrollBar()
@@ -401,18 +431,50 @@ def test_tiles_reflow_from_the_visible_width_with_large_text(
     win = ReportWindow(None, source.hooks())
     win.show()
     try:
-        win.dialog.resize(1000, 900)
-        app.processEvents()
+        _resize(app, win, _width_for_columns(win, 4))
         assert win.tile_columns == 4
-        win.dialog.resize(win.dialog.minimumSize())
-        app.processEvents()
-        app.processEvents()
-        assert win.tile_columns <= 2
-        area = win.dialog.findChild(qt.QScrollArea)
-        assert area is not None
-        page, viewport = area.widget(), area.viewport()
-        assert page is not None
-        assert viewport is not None
-        assert page.width() <= viewport.width(), "nothing clipped at the minimum size"
+        _tiles_fit(win)
+        _resize(app, win, win.dialog.minimumWidth())
+        assert win.tile_columns < 4
+        _tiles_fit(win)
     finally:
         win.close()
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.6])
+def test_repeated_resizing_keeps_the_most_columns_that_fit(
+    app: Any, source: Source, scale: float
+) -> None:
+    original = qt.QFont(app.font())
+    bigger = qt.QFont(original)
+    bigger.setPointSizeF(original.pointSizeF() * scale)
+    app.setFont(bigger)
+    win = ReportWindow(None, source.hooks())
+    win.show()
+    try:
+        four, two = _width_for_columns(win, 4), _width_for_columns(win, 2)
+        minimum = win.dialog.minimumWidth()
+        for width in (four, minimum, two, four + 200, two - 30, minimum, four, minimum + 10):
+            _resize(app, win, width)
+            _tiles_fit(win)
+        _resize(app, win, four)
+        assert win.tile_columns == 4, "back to four once there is room"
+    finally:
+        win.close()
+        app.setFont(original)
+
+
+@pytest.mark.parametrize("style_name", qt_layout.offscreen_styles())
+def test_every_qt_style_fits_large_text_at_the_minimum_size(
+    app: Any, source: Source, large_text: None, style_name: str
+) -> None:
+    previous = app.style().name()
+    app.setStyle(style_name)
+    win = ReportWindow(None, source.hooks())
+    win.show()
+    try:
+        _resize(app, win, win.dialog.minimumWidth())
+        _tiles_fit(win)
+    finally:
+        win.close()
+        app.setStyle(previous)

@@ -82,6 +82,7 @@ from .layout import (
     fit_minimum_width,
     heading_font,
     note_font,
+    release_when_destroyed,
     scroll_with_more,
     section,
     set_tip,
@@ -349,6 +350,7 @@ class ReportWindow:
         dialog.setSizeGripEnabled(True)
         apply_size(dialog, PREFERRED_SIZE, MINIMUM_SIZE)
         dialog.finished.connect(self._on_finished)
+        release_when_destroyed(self, dialog)
         self._heading_font = heading_font(dialog)
         self._title_font = heading_font(dialog, TITLE_SCALE)
         self._value_font = heading_font(dialog, VALUE_SCALE)
@@ -361,6 +363,8 @@ class ReportWindow:
         for period in self._periods:
             self._tabs.addTab(TAB_TEXT[period])
         self._tabs.setAccessibleName("Period")
+        # Scroll arrows rather than a window too wide for the tabs (large text).
+        self._tabs.setUsesScrollButtons(True)
         tab_row = QHBoxLayout()
         tab_row.addStretch(1)
         tab_row.addWidget(self._tabs)
@@ -513,6 +517,7 @@ class ReportWindow:
         grid.setVerticalSpacing(SPACING)
         for row, (kind, label) in enumerate(KIND_LABELS.items()):
             name = QLabel(label)
+            name.setWordWrap(True)  # beside its value while it fits, else wrapped
             bar = QProgressBar()
             bar.setRange(0, 100)
             bar.setTextVisible(False)

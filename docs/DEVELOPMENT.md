@@ -59,6 +59,22 @@ Use `tools/ci/anki-25.7.5.txt` for the oldest supported release. Without the
 constraints, pip picks the newest PyQt6 even for an old `aqt`, which isn't
 what that Anki release ships.
 
+**Layout tests** check geometry, not pixel sizes: at the minimum window size,
+with normal and 1.6× text, in every Qt style available offscreen, nothing
+may extend past the visible width or be squeezed below its minimum
+(`tests/qt_layout.py`). The native macOS style isn't among them: Qt 6.9
+crashes painting tabs with it on the offscreen platform, with or without the
+add-on. Check it natively instead: manual rows 70–73, and when changing
+layouts, run the same `qt_layout.clipped` check from a script on macOS
+without `QT_QPA_PLATFORM`, with the window's `WA_DontShowOnScreen`
+attribute set so nothing appears on screen.
+
+**Crashes in CI:** the `anki` job runs `python -X faulthandler -m pytest -v`,
+so a segmentation fault prints the Python stack and the last test name. To
+reproduce a Linux-only crash locally, run the Qt tests repeatedly in an
+Ubuntu 24.04 container with the same constraint file (a crash may take
+dozens of runs to appear).
+
 ## Headless runs in a real Anki (safely isolated)
 
 `tools/headless/run_phase4.py` starts a real Anki, offscreen, against a

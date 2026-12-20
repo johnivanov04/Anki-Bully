@@ -27,6 +27,7 @@ qt = pytest.importorskip("aqt.qt", reason="needs Anki's aqt and PyQt6")
 from anki_bully.integration import settings_dialog  # noqa: E402
 from anki_bully.integration.addon import SettingsHooks  # noqa: E402
 from anki_bully.integration.settings_dialog import SettingsWindow  # noqa: E402
+from tests import qt_layout  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -465,7 +466,9 @@ def test_key_controls_explain_themselves(window: SettingsWindow) -> None:
 
 def test_spin_boxes_keep_a_consistent_size(app: Any, window: SettingsWindow) -> None:
     window.dialog.resize(1000, 800)
-    app.processEvents()
+    for index in range(window._tabs.count()):  # as you'd see them: each tab laid out
+        window._tabs.setCurrentIndex(index)
+        app.processEvents()
     boxes = [window._threshold, window._grace, window._cooldown, window._interval]
     widths = {box.width() for box in boxes}
     assert len(widths) == 1, "aligned and equally wide"
@@ -737,22 +740,32 @@ def large_text(app: Any) -> Iterator[None]:
     app.setFont(original)
 
 
+def _each_tab(app: Any, win: SettingsWindow) -> Iterator[tuple[int, Any]]:
+    areas = _scroll_areas(win)
+    assert len(areas) == win._tabs.count()
+    for index in range(win._tabs.count()):
+        win._tabs.setCurrentIndex(index)
+        app.processEvents()
+        app.processEvents()  # rows rearrange, then the page settles
+        yield index, areas[index]
+
+
 def test_no_tab_is_clipped_at_the_minimum_size_with_large_text(
     app: Any, store: Store, large_text: None
 ) -> None:
-    """The minimum width follows the content, so nothing is cut off out of reach."""
+    """Long labels wrap and rows stack, so nothing is cut off out of reach (Windows CI:
+    a fixed 420 px minimum cut the Personality tab off at 572 px, then 859 px)."""
     win = SettingsWindow(None, _hooks(store))
     win.show()
     try:
-        assert win.dialog.minimumWidth() > settings_dialog.MINIMUM_SIZE[0], "measured, not fixed"
         win.dialog.resize(win.dialog.minimumSize())
-        for index, area in enumerate(_scroll_areas(win)):
-            win._tabs.setCurrentIndex(index)
-            app.processEvents()
-            page, viewport = area.widget(), area.viewport()
+        rearranged = []
+        for index, area in _each_tab(app, win):
+            assert qt_layout.clipped(area) == [], index
+            page = area.widget()
             assert page is not None
-            assert viewport is not None
-            assert page.width() <= viewport.width(), index
+            rearranged += qt_layout.rearranged(page)
+        assert rearranged, "large text at the minimum size wraps or stacks something"
     finally:
         win.close()
 
@@ -762,4 +775,182 @@ def test_the_minimum_width_stays_compact_with_normal_text(window: SettingsWindow
     assert screen is not None
     cap = int(screen.availableGeometry().width() * settings_dialog.SCREEN_FRACTION[0])
     assert window.dialog.minimumWidth() <= max(settings_dialog.MINIMUM_SIZE[0], cap)
+    # Rows stack and labels wrap rather than widening the window, so it is never
+    # forced wider than the size it opens at.
     assert window.dialog.minimumWidth() < settings_dialog.PREFERRED_SIZE[0]
+
+
+def test_rows_stay_side_by_side_when_there_is_room(app: Any, window: SettingsWindow) -> None:
+    """The compact layout is kept whenever it fits: nothing wraps in a wide window."""
+    window.dialog.resize(1400, 900)
+    for index, area in _each_tab(app, window):
+        page = area.widget()
+        assert page is not None
+        assert qt_layout.rearranged(page) == [], index
+        assert qt_layout.clipped(area) == [], index
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.6])
+def test_repeated_resizing_never_clips(app: Any, store: Store, scale: float) -> None:
+    original = qt.QFont(app.font())
+    bigger = qt.QFont(original)
+    bigger.setPointSizeF(original.pointSizeF() * scale)
+    app.setFont(bigger)
+    win = SettingsWindow(None, _hooks(store))
+    win.show()
+    try:
+        minimum = win.dialog.minimumWidth()
+        for width in (minimum, 1400, minimum + 40, 700, minimum, 520, 1400, minimum):
+            win.dialog.resize(max(width, minimum), 700)
+            for index, area in _each_tab(app, win):
+                assert qt_layout.clipped(area) == [], (width, index)
+        win.dialog.resize(1400, 900)
+        for index, area in _each_tab(app, win):
+            page = area.widget()
+            assert page is not None
+            assert not [r for r in qt_layout.rearranged(page) if r.startswith("stacked")], index
+    finally:
+        win.close()
+        app.setFont(original)
+
+
+@pytest.mark.parametrize("style_name", qt_layout.offscreen_styles())
+def test_every_qt_style_fits_large_text_at_the_minimum_size(
+    app: Any, store: Store, large_text: None, style_name: str
+) -> None:
+    """Fusion and Windows (and on Linux, any native style) fit without clipping."""
+    previous = app.style().name()
+    app.setStyle(style_name)
+    win = SettingsWindow(None, _hooks(store))
+    win.show()
+    try:
+        win.dialog.resize(win.dialog.minimumSize())
+        for index, area in _each_tab(app, win):
+            assert qt_layout.clipped(area) == [], (style_name, index)
+    finally:
+        win.close()
+        app.setStyle(previous)
+
+
+def test_wrap_check_box_wraps_when_narrow_and_stays_native_otherwise(app: Any) -> None:
+    from anki_bully.integration.layout import WrapCheckBox
+
+    box = WrapCheckBox("&OS notifications when Anki is in the background")
+    natural = box.sizeHint()
+    box.resize(natural)
+    assert not box.wrapped, "an ordinary check box at its natural width"
+    assert box.heightForWidth(natural.width()) == natural.height()
+    narrow = box.minimumSizeHint().width()
+    assert narrow < natural.width() // 2, "only the longest word must fit"
+    box.resize(narrow, box.heightForWidth(narrow))
+    assert box.wrapped
+    assert box.height() > natural.height(), "taller: the label wrapped"
+    assert box.text() == "&OS notifications when Anki is in the background"
+    assert box.hitButton(qt.QPoint(narrow - 2, box.height() - 2)), "the whole label toggles"
+    box.click()
+    assert box.isChecked()
+    box.grab()  # paints the wrapped form without errors
+    box.setEnabled(False)
+    box.grab()
+    box.deleteLater()
+
+
+def test_reflow_stacks_only_when_the_row_does_not_fit(app: Any) -> None:
+    from anki_bully.integration.layout import Reflow
+
+    label = qt.QLabel("A fairly long label:")
+    combo = qt.QComboBox()
+    combo.addItems(["First choice", "A much longer second choice"])
+    button = qt.QPushButton("Button")
+    row = Reflow([label, combo, button], stretch=(0, 1, 0))
+    row.show()
+    wide = sum(w.sizeHint().width() for w in (label, combo, button)) + 40
+    row.resize(wide, row.sizeHint().height())
+    app.processEvents()
+    assert not row.stacked
+    tops = [w.y() for w in (label, combo, button)]
+    assert max(tops) < min(w.y() + w.height() for w in (label, combo, button)), "one row"
+    widest = max(w.minimumSizeHint().width() for w in (label, combo, button))
+    assert row.minimumSizeHint().width() <= max(widest, combo.minimumWidth()) + 1
+    row.resize(row.minimumSizeHint().width(), 200)
+    app.processEvents()
+    assert row.stacked
+    assert label.y() < combo.y() < button.y()
+    assert max(w.x() + w.width() for w in (label, combo, button)) <= row.width()
+    row.resize(wide, 200)
+    app.processEvents()
+    assert not row.stacked, "side by side again once there is room"
+    row.close()
+    row.deleteLater()
+
+
+def _report_window() -> Any:
+    from anki_bully.integration.report_window import ReportWindow
+    from tests.test_report_qt import Source
+
+    return ReportWindow(None, Source().hooks())
+
+
+@pytest.mark.parametrize("kind", ["settings", "report"])
+def test_windows_keep_only_qt_objects_they_created(app: Any, store: Store, kind: str) -> None:
+    """Linux CI crashed building a settings window: ``findChildren(QPushButton)``
+    returned the kept wrapper of an earlier window's Save button for a QTabBar now
+    at the same address. PyQt can't tell when Qt deletes an object Qt created (a
+    button box's standard buttons), so windows never keep such objects."""
+    window = SettingsWindow(None, _hooks(store)) if kind == "settings" else _report_window()
+    window.show()
+    try:
+        kept = qt_layout.kept_qt_objects(window)
+        assert kept, "the check sees the window's widgets"
+        made_by_qt = [type(obj).__name__ for obj in kept if not qt_layout.sip.ispycreated(obj)]
+        assert made_by_qt == []
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize("kind", ["settings", "report"])
+def test_a_destroyed_window_holds_no_qt_objects(app: Any, store: Store, kind: str) -> None:
+    """A window object can outlive its dialog (Qt deletes the dialog; Python frees
+    the object whenever it collects garbage). By then it must hold no Qt objects,
+    and nothing reachable from it may be a wrapper of a deleted widget."""
+    window = SettingsWindow(None, _hooks(store)) if kind == "settings" else _report_window()
+    import weakref
+
+    areas = [weakref.ref(area) for area in window.dialog.findChildren(qt.QScrollArea)]
+    assert areas
+    qt_layout.open_use_and_close(app, window, settle_after=False)  # kept, like garbage
+    app.processEvents()
+    app.sendPostedEvents(None, qt.QEvent.Type.DeferredDelete.value)  # Qt deletes the dialog
+    assert [ref() for ref in areas] == [None] * len(areas), "nothing keeps a deleted area"
+    assert qt_layout.kept_qt_objects(window) == []
+    qt_layout.settle(app)
+    assert qt_layout.stale_wrappers(window) == []
+
+
+def test_repeated_construction_and_destruction(app: Any, store: Store) -> None:
+    """Many windows opened, used and closed, with Qt's deferred deletes and Python's
+    garbage collection both running in between: no window ever sees a wrapper of the
+    wrong type (the mechanism of the Linux CI crash)."""
+    import gc
+
+    kept = []
+    for round_ in range(25):
+        if round_ % 4 == 3:
+            report = _report_window()
+            assert qt_layout.mistyped_children(report.dialog) == [], round_
+            qt_layout.open_use_and_close(app, report)
+            kept.append(report)
+        win = SettingsWindow(None, _hooks(store))
+        assert qt_layout.mistyped_children(win.dialog) == [], round_
+        win.show()
+        win._tabs.setCurrentIndex(round_ % win._tabs.count())
+        win.dialog.resize(win.dialog.minimumSize() if round_ % 2 else qt.QSize(900, 700))
+        app.processEvents()
+        win.close()
+        if round_ % 3 == 0:
+            gc.collect()
+        else:
+            kept.append(win)  # outlives its dialog, like an uncollected window
+        qt_layout.settle(app)
+    assert all(qt_layout.stale_wrappers(win) == [] for win in kept)
+    gc.collect()

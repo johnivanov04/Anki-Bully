@@ -88,13 +88,28 @@ and learned timings carry over to later updates too.
 
 ### Fixed (release readiness review)
 
-- **Windows and large text: controls cut off at the smallest window size.**
-  Both windows had a fixed minimum width (420 px), but long checkbox labels
-  and label-plus-menu rows need more with Windows' larger text, or with a
-  large system font. Pages never scroll sideways, so those controls were cut
-  off. The minimum width now follows what the content needs. The Focus
-  Report's tiles also reflow by the width actually visible; they could stay
-  in four columns forever. Found by the first Windows CI run.
+- **Windows and large text: controls cut off in narrow windows.** Long
+  check-box labels and rows of controls had a fixed width, so with Windows'
+  larger text or a large system font they were wider than the window and
+  were cut off (pages never scroll sideways). Now long check-box labels wrap
+  onto more lines, and rows of controls (personality choices, the message
+  preview row, test buttons, the reminder row, the data buttons) stack
+  vertically when they don't fit side by side. Form rows put a long label
+  above its control, and the tab bar scrolls if its tabs don't fit. Both
+  windows keep their compact minimum width instead of growing with the
+  text. Nothing changes at the default size on macOS. The Focus Report's
+  tiles reflow by the width actually visible; they could stay in four
+  columns forever. Found by the Windows CI runs.
+- **Rare crash opening the settings window (seen on Linux).** The settings
+  window kept a reference to its Save button, and both windows kept their
+  scroll areas. Qt creates and deletes some of these objects itself
+  (standard buttons, scroll bars), and PyQt can't tell when they're
+  deleted. After a window closed, a later window could get the old Python
+  object for a new widget at the same memory address, and using it
+  corrupted memory. Windows now keep no objects that Qt created, and drop
+  every widget reference as soon as their dialog is destroyed. The crash
+  was reproduced in a Linux container matching CI (about 1 run in 10 of the
+  window tests); after the fix, 0 of 150.
 - **A data folder that isn't a folder** is reported as unreadable on every
   platform. Windows used to report "nothing stored".
 

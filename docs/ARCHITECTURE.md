@@ -577,13 +577,38 @@ window.
   get them. The exact algorithm is documented under "Adaptive inactivity
   detection" above.
 - **Size:** the window opens at 600×580, capped at 90%×85% of the screen's
-  available area (`fit_size`). The minimum is 420×340, raised when shown to
-  what the widest tab actually needs (`fit_minimum_width`): fonts and styles
-  differ by platform, and Windows and larger system text need more width than
-  macOS at its defaults. The minimum is still capped by the screen. Every tab
-  fits at the default size (checked offscreen, and natively on macOS). The
-  Focus Report does the same, and chooses its tile columns from the visible
-  width and the tiles' real minimum.
+  available area (`fit_size`). The minimum is 420×340. `fit_minimum_width`
+  raises it only for what can't wrap or stack (the longest single word, a
+  spin box), and the screen still caps it. Every tab fits at the default size
+  (checked offscreen, and natively on macOS).
+- **Narrow windows and large text (`layout.py`):** fonts and styles differ
+  by platform, so nothing assumes a fixed width.
+  - Long check-box labels are `WrapCheckBox`: a native check box until it's
+    narrower than its label, then it wraps the text and keeps the indicator
+    on the first line.
+  - Rows of controls are `Reflow`: side by side when they fit, otherwise
+    stacked vertically.
+  - Form rows wrap a long label above its control (`WrapLongRows`), and the
+    tab bar scrolls if its tabs don't fit.
+  - The Focus Report chooses its tile columns from the visible width and
+    the tiles' real minimum.
+  - Tests check geometry, not pixel sizes or column counts, which rightly
+    differ per platform: nothing extends past the visible width or is
+    squeezed below its minimum, in every offscreen Qt style, at normal and
+    1.6× text, and over repeated resizing. The native macOS style needs a
+    real window (Qt 6.9 crashes painting tabs with it offscreen, with or
+    without this add-on), so it's checked in a hidden real window instead;
+    see DEVELOPMENT.md.
+- **Qt-created objects (crash prevention):** windows never keep Python
+  references to objects that Qt itself created, such as a button box's
+  standard buttons or a scroll area's scroll bars and viewport. PyQt can't
+  tell when Qt deletes those, so a kept wrapper outlives its object and
+  may later be handed back for a different widget at the same address;
+  using it corrupts memory (a Linux CI crash). Look such objects up when
+  needed. Both windows call `release_when_destroyed`, which drops every Qt
+  reference a window object holds as soon as its dialog is destroyed (the
+  object itself may live on until Python collects it). Connect signals to
+  bound methods of widgets rather than closures that capture other widgets.
 - **Scrolling:** tabs scroll only vertically. Whenever content is clipped, a
   "More below ↓" button appears at the bottom of the tab; it scrolls down a
   page and disappears at the end. macOS overlay scroll bars are otherwise

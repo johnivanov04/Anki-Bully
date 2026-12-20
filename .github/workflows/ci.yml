@@ -74,11 +74,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install --group dev --group anki -c tools/ci/anki-${{ matrix.anki }}.txt
+      - name: Environment (for diagnosing platform-specific failures)
+        run: >-
+          python -c "import platform, sys; from aqt.qt import QT_VERSION_STR, PYQT_VERSION_STR;
+          print(platform.platform(), sys.version.split()[0], 'Qt', QT_VERSION_STR, 'PyQt', PYQT_VERSION_STR)"
       - name: Mypy against the real Anki API
         if: runner.os == 'Linux'
         run: mypy
       - name: Pytest with real aqt/PyQt6 (settings window, Focus Report, storage)
-        run: pytest
+        # -v names every test as it runs, so a crash (which ends the process) is
+        # attributed to its test; faulthandler prints the Python stack of a crash.
+        run: python -X faulthandler -m pytest -v
 
   package:
     name: Package (.ankiaddon)

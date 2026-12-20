@@ -35,7 +35,6 @@ from typing import TYPE_CHECKING, Any
 
 from aqt.qt import (
     QButtonGroup,
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -78,10 +77,13 @@ from .layout import (
     SCREEN_FRACTION,
     SECTION_GAP,
     SPACING,
+    Reflow,
+    WrapCheckBox,
     apply_size,
     escape,
     fit_minimum_width,
     fit_size,
+    release_when_destroyed,
     scroll_with_more,
 )
 from .layout import heading_font as _heading_font
@@ -148,6 +150,7 @@ class SettingsWindow:
         dialog.setSizeGripEnabled(True)
         self._apply_size()
         dialog.finished.connect(self._on_finished)
+        release_when_destroyed(self, dialog)
         self._previews = hooks.make_previews(dialog)
 
         self._heading_font: QFont = _heading_font(dialog)
@@ -162,7 +165,7 @@ class SettingsWindow:
 
         layout = QVBoxLayout(dialog)
         layout.setSpacing(SPACING)
-        self._enabled = QCheckBox("&Enable Anki Bully")
+        self._enabled = WrapCheckBox("&Enable Anki Bully")
         self._tip(
             self._enabled,
             "Master switch. When off, nothing is tracked and no hooks or timers run.",
@@ -193,6 +196,8 @@ class SettingsWindow:
         # Not document mode: on macOS that draws flat tabs whose selection is hard to
         # see. The default mode uses the style's own segmented, theme-aware tabs.
         self._tabs = QTabWidget()
+        # Scroll arrows rather than a window too wide for the tab bar (large text).
+        self._tabs.setUsesScrollButtons(True)
         self._tabs.addTab(self._scroll(self._personality_tab()), "&Personality")
         self._tabs.addTab(self._scroll(self._detection_tab()), "&Detection")
         self._tabs.addTab(self._scroll(self._alerts_tab()), "&Alerts")
@@ -224,10 +229,14 @@ class SettingsWindow:
             self._tip(defaults, "Resets the form to the defaults. Nothing changes until you Save.")
             defaults.clicked.connect(lambda _checked=False: self.restore_defaults())
         layout.addWidget(buttons)
-        self._save_button = save
+        # Only the button box itself is kept: PyQt can't tell when Qt deletes the
+        # buttons it created, and a kept reference to one could later be handed back
+        # for a different object at the same address (a crash on Linux CI).
+        self._buttons = buttons
         # Enter means Save: no other push button may become the default when focused.
         for push in dialog.findChildren(QPushButton):
             push.setAutoDefault(push is save)
+        del save, cancel, defaults
 
         self._refresh()
 
@@ -255,8 +264,9 @@ class SettingsWindow:
         # Fonts and styles differ by platform (Windows needs more width than macOS):
         # never let the window get narrower than its widest tab needs.
         fit_minimum_width(self._dialog, self._scroll_areas, MINIMUM_SIZE[0])
-        if self._save_button is not None:
-            self._save_button.setDefault(True)
+        save = self._buttons.button(QDialogButtonBox.StandardButton.Save)
+        if save is not None:
+            save.setDefault(True)
 
     def bring_to_front(self) -> None:
         self._dialog.show()
@@ -344,12 +354,9 @@ class SettingsWindow:
         page, layout = self._page()
 
         body = self._section(layout, "Personality", first=True)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(SPACING * 3)
-        grid.setVerticalSpacing(SPACING)
         self._personality_group = QButtonGroup(page)
         self._personality_buttons: dict[Personality, QRadioButton] = {}
-        for index, (personality, info) in enumerate(PERSONALITY_INFO.items()):
+        for personality, info in PERSONALITY_INFO.items():
             title = f"&{info.title}" + (f" {info.tag}" if info.tag else "")
             button = QRadioButton(title)
             details = info.summary + (f" Warning: {info.warning}" if info.warning else "")
@@ -357,30 +364,30 @@ class SettingsWindow:
             self._personality_group.addButton(button)
             self._personality_buttons[personality] = button
             button.toggled.connect(lambda on, p=personality: self._on_personality(on, p))
-            grid.addWidget(button, index // 2, index % 2)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        body.addLayout(grid)
+        # Two per row, or one per row when that doesn't fit.
+        body.addWidget(
+            Reflow(
+                list(self._personality_buttons.values()),
+                columns=2,
+                stretch=(1, 1),
+                spacing=SPACING * 3,
+            )
+        )
         self._personality_note = self._note("")
         self._personality_note.setTextFormat(Qt.TextFormat.RichText)
         body.addWidget(self._personality_note)
 
         body = self._section(layout, "Examples")
-        row = QHBoxLayout()
-        row.setSpacing(SPACING)
         kind_label = QLabel("Sho&w examples for:")
         self._preview_kind = QComboBox()
         for kind, label in PREVIEW_KINDS:
             self._preview_kind.addItem(label, kind.value)
         kind_label.setBuddy(self._preview_kind)
         self._preview_kind.currentIndexChanged.connect(lambda _i: self._new_samples())
-        row.addWidget(kind_label)
-        row.addWidget(self._preview_kind, 1)
         more = QPushButton("Show &more")
         self._tip(more, "Show other messages from the same personality.")
         more.clicked.connect(lambda _checked=False: self._new_samples())
-        row.addWidget(more)
-        body.addLayout(row)
+        body.addWidget(Reflow([kind_label, self._preview_kind, more], stretch=(0, 1, 0)))
         self._samples = QLabel()
         self._samples.setWordWrap(True)
         self._samples.setTextFormat(Qt.TextFormat.RichText)
@@ -397,17 +404,13 @@ class SettingsWindow:
                 "Double-click a message to edit it.",
             )
         )
-        category_row = QHBoxLayout()
-        category_row.setSpacing(SPACING)
         category_label = QLabel("Ca&tegory:")
         self._category = QComboBox()
         for key, label in CUSTOM_CATEGORY_LABELS.items():
             self._category.addItem(label, key)
         category_label.setBuddy(self._category)
         self._category.currentIndexChanged.connect(lambda _i: self._refresh_custom_list())
-        category_row.addWidget(category_label)
-        category_row.addWidget(self._category, 1)
-        body.addLayout(category_row)
+        body.addWidget(Reflow([category_label, self._category], stretch=(0, 1)))
         editor = QHBoxLayout()
         editor.setSpacing(SPACING)
         self._custom_list = QListWidget()
@@ -438,7 +441,7 @@ class SettingsWindow:
         page, layout = self._page()
 
         body = self._section(layout, "Inactivity", first=True)
-        self._adaptive = QCheckBox("&Learn my pace automatically")
+        self._adaptive = WrapCheckBox("&Learn my pace automatically")
         self._tip(self._adaptive, ADAPTIVE_DETAILS)
         self._adaptive.toggled.connect(lambda on: self._set(adaptive_inactivity=on))
         body.addWidget(self._adaptive)
@@ -453,7 +456,7 @@ class SettingsWindow:
         )
 
         body = self._section(layout, "Switching away")
-        self._focus = QCheckBox("Detect when I &switch to another app")
+        self._focus = WrapCheckBox("Detect when I &switch to another app")
         focus_details = (
             "Only checks whether Anki is the active application, never which app you "
             "switched to. Anki's own windows (Browse, Edit, ...) never count."
@@ -471,13 +474,13 @@ class SettingsWindow:
 
     def _alerts_tab(self) -> QWidget:
         page, layout = self._page()
-        self._interventions = QCheckBox("&Intervene when I get distracted")
+        self._interventions = WrapCheckBox("&Intervene when I get distracted")
         self._tip(self._interventions, "When off, distractions are only written to the log.")
         self._interventions.toggled.connect(lambda on: self._set(interventions_enabled=on))
         layout.addWidget(self._interventions)
 
         body = self._section(layout, "Delivery")
-        self._visual = QCheckBox("Show a notice in &Anki")
+        self._visual = WrapCheckBox("Show a notice in &Anki")
         self._tip(
             self._visual,
             "A small notice over the review that never takes keyboard focus. If Anki is "
@@ -485,7 +488,7 @@ class SettingsWindow:
         )
         self._visual.toggled.connect(lambda on: self._set(visual_notifications=on))
         body.addWidget(self._visual)
-        self._system = QCheckBox("&OS notifications when Anki is in the background")
+        self._system = WrapCheckBox("&OS notifications when Anki is in the background")
         system_details = (
             "Experimental: verified on macOS only. Shows an Anki Bully icon in the menu "
             "bar or system tray during reviews."
@@ -496,7 +499,7 @@ class SettingsWindow:
         body.addWidget(
             self._note("Experimental; verified on macOS only.", system_details, indent=True)
         )
-        self._voice = QCheckBox("Read messages al&oud")
+        self._voice = WrapCheckBox("Read messages al&oud")
         self._tip(
             self._voice,
             "Uses your computer's built-in, offline voices. Never talks over card audio or "
@@ -524,8 +527,6 @@ class SettingsWindow:
         volume_row.addWidget(self._volume, 1)
         volume_row.addWidget(self._volume_value)
         body.addLayout(volume_row)
-        tests = QHBoxLayout()
-        tests.setSpacing(SPACING)
         test_voice = QPushButton("Test &voice")
         test_notice = QPushButton("Test &notification")
         tests_details = (
@@ -536,10 +537,7 @@ class SettingsWindow:
             self._tip(push, tests_details)
         test_voice.clicked.connect(lambda _checked=False: self._test_voice())
         test_notice.clicked.connect(lambda _checked=False: self._test_notification())
-        tests.addWidget(test_voice)
-        tests.addWidget(test_notice)
-        tests.addStretch(1)
-        body.addLayout(tests)
+        body.addWidget(Reflow([test_voice, test_notice]))
 
         body = self._section(layout, "Timing")
         form = self._form(body)
@@ -550,7 +548,7 @@ class SettingsWindow:
             "Minimum time between messages. A distraction that starts during the cooldown "
             "gets its message when it ends, if you're still distracted.",
         )
-        self._reminders = QCheckBox("&Repeat while I stay distracted")
+        self._reminders = WrapCheckBox("&Repeat while I stay distracted")
         self._tip(
             self._reminders,
             "Sends a short reminder at this interval until you come back or review again.",
@@ -558,17 +556,17 @@ class SettingsWindow:
         self._reminders.toggled.connect(lambda on: self._set(persistent_reminders=on))
         self._interval = self._seconds_box("reminder_interval_seconds")
         self._interval.setAccessibleName("Reminder interval")
-        reminder_row = QHBoxLayout()
-        reminder_row.setSpacing(SPACING)
-        reminder_row.addWidget(self._reminders)
         every = QLabel("ever&y")
         self._every_label = every
         every.setBuddy(self._interval)
-        reminder_row.addWidget(every)
-        reminder_row.addWidget(self._interval)
-        reminder_row.addStretch(1)
-        form.addRow(reminder_row)
-        self._escalation = QCheckBox("&Escalate after repeated distractions")
+        interval = QWidget()
+        interval_row = QHBoxLayout(interval)
+        interval_row.setContentsMargins(0, 0, 0, 0)
+        interval_row.setSpacing(SPACING)
+        interval_row.addWidget(every)
+        interval_row.addWidget(self._interval)
+        form.addRow(Reflow([self._reminders, interval]))
+        self._escalation = WrapCheckBox("&Escalate after repeated distractions")
         self._tip(
             self._escalation,
             "From the second distraction in a session, messages say how many there have "
@@ -582,7 +580,7 @@ class SettingsWindow:
     def _data_tab(self) -> QWidget:
         page, layout = self._page()
         body = self._section(layout, "Focus Report", first=True)
-        self._analytics = QCheckBox("Save &focus analytics on this computer")
+        self._analytics = WrapCheckBox("Save &focus analytics on this computer")
         analytics_details = (
             "Off by default. Saves per-session totals for this profile: time, estimated "
             "focus, detected distractions, review counts and how soon you resumed after a "
@@ -599,9 +597,6 @@ class SettingsWindow:
                 indent=True,
             )
         )
-        actions = QGridLayout()  # two per row, so the tab fits the narrowest window
-        actions.setHorizontalSpacing(SPACING)
-        actions.setVerticalSpacing(SPACING)
         self._open_report = QPushButton("&Open Focus Report")
         self._open_report.clicked.connect(lambda _checked=False: self._run_data("report"))
         self._export = QPushButton("E&xport CSV…")
@@ -613,13 +608,11 @@ class SettingsWindow:
             "Deletes this profile's saved analytics from this computer, after asking.",
         )
         self._delete.clicked.connect(lambda _checked=False: self._run_data("delete"))
-        for index, push in enumerate((self._open_report, self._export, self._delete)):
-            actions.addWidget(push, index // 2, index % 2)
-        actions.setColumnStretch(2, 1)
-        body.addLayout(actions)
+        # Two per row, or one per row when that doesn't fit.
+        body.addWidget(Reflow([self._open_report, self._export, self._delete], columns=2))
 
         body = self._section(layout, "Learned timings")
-        self._persist = QCheckBox("Remember learned &timings between sessions")
+        self._persist = WrapCheckBox("Remember learned &timings between sessions")
         persist_details = (
             "Off by default. Keeps the question and answer timings used for adaptive "
             "detection (bare durations, nothing else) when Anki restarts. Off: they stay in "
@@ -922,6 +915,8 @@ class SettingsWindow:
         form.setHorizontalSpacing(SPACING * 2)
         form.setVerticalSpacing(SPACING)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        # A field moves below its label when the two don't fit side by side.
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         body.addLayout(form)
         return form
