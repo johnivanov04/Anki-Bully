@@ -9,10 +9,10 @@ that nudges users back to focus during reviews. Future companion mobile apps
 will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
-Current version: **0.2.0** (see `CHANGELOG.md`). Phases 0–5.1 are done, and
-**v0.3.0 (the first public desktop beta) is being prepared**: keep the version
-at 0.2.0 until `docs/RELEASE.md` and `docs/RELEASE-READINESS.md` are
-complete. Release work only, no new product features.
+Current version: **0.3.0** (see `CHANGELOG.md`), the first public desktop
+beta: Phases 0–5.1 plus release engineering. It's prepared but not yet
+tagged or published (`docs/RELEASE.md`). Release work only, no new product
+features. Don't tag, publish or post anywhere unless asked.
 Current phase: **Phase 4, settings interface (done; 4.1 layout polish done).** A native Qt
 settings window (Tools → Anki Bully → Settings…, Add-ons → Config) edits the
 same validated config. Built on **Phase 3.1, intervention reliability.** The add-on

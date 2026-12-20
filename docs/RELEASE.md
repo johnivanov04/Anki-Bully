@@ -6,6 +6,19 @@ root with the dev environment active.
 
 `X.Y.Z` is the new version (for example `0.3.0`); `X.Y.W` is the previous one.
 
+## v0.3.0 progress
+
+| Step | Status |
+|---|---|
+| 1. Preflight | CI green on `03fc972` (run 50653129494, all ten jobs). **Re-run on the release commit.** |
+| 2. Automated checks | Done locally on the release changes (see RELEASE-READINESS.md) |
+| 3. Manual verification | macOS done. **Windows and Linux not done**; the release notes say so |
+| 4. Version and changelog | Done: 0.3.0 everywhere; changelog entry written ("prepared 2026-12-20, not yet released") |
+| 5. Package and checksum | Built and checked: `anki_bully-0.3.0.ankiaddon`, SHA-256 `7eacf29d410bb78d6d0d4d9167bb25ea761d09da65950278f96ac1617e9b5c7d`. Rebuild from the tagged commit and compare |
+| 6. Tag and GitHub release | Not done |
+| 7. AnkiWeb | Not done; listing drafted |
+| 8. After release | Not done; announcement drafted |
+
 ## 1. Preflight
 
 - [ ] `main` is up to date, `git status` is clean, and GitHub CI is green for
@@ -15,7 +28,7 @@ root with the dev environment active.
   - the package build
   - the isolated install/upgrade/removal test
 - [ ] No open issue is labelled as a release blocker.
-- [ ] `CHANGELOG.md` → "Unreleased" lists every user-visible change.
+- [ ] The `CHANGELOG.md` entry for X.Y.Z lists every user-visible change.
 - [ ] The measurement contract (`docs/ANALYTICS.md`) and `docs/PRIVACY.md`
       still describe the code.
 - [ ] Storage schema versions (`ANALYTICS_SCHEMA_VERSION`,
@@ -111,8 +124,9 @@ Platform notes for testers:
 #   anki_bully/manifest.json  "human_version": "X.Y.Z"
 ```
 
-- [ ] Rename "Unreleased" in `CHANGELOG.md` to `## X.Y.Z (YYYY-MM-DD)` and
-      add an empty "Unreleased" above it.
+- [ ] The changelog entry is headed `## X.Y.Z: <title> (prepared YYYY-MM-DD,
+      not yet released)`. When publishing, change the parenthesis to the
+      release date: `(YYYY-MM-DD)`.
 - [ ] Update the status line in `README.md` and the table in
       `docs/ROADMAP.md`.
 - [ ] Run the full checks again (step 2, at least the first command) and
@@ -165,8 +179,9 @@ that.
    the preview). If the form asks for supported Anki versions, enter 25.07
    as the minimum. The package's `manifest.json` also says
    `min_point_version: 250700`.
-4. Note the add-on's code (the number in its URL). Add it to `README.md` →
-   Installation and to the announcement drafts.
+4. Note the add-on's code (the number in its URL). Replace the
+   `‹ANKIWEB_CODE›` placeholders in `docs/launch/` with it, and add it to
+   `README.md` → Installation.
 5. Install it from AnkiWeb in a test Anki data folder (step 3), restart, and
    check that Tools → Add-ons shows the right version and that it works.
 

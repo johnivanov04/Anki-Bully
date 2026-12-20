@@ -55,8 +55,14 @@ Everything runs on your computer.
 **Honest limits**
 "Estimated focus" means no distraction was *detected*; it isn't measured
 attention, and a hard card can look like inactivity. Anki Bully doesn't
-detect your phone. This is a beta: OS notifications are experimental, and
-some platforms haven't been checked by hand yet (see the GitHub page).
+detect your phone. This is a beta: OS notifications are experimental. It's
+been checked by hand on macOS. On Windows and Linux it passes the automated
+tests, but spoken messages, OS notifications and the native look haven't been
+checked by a person yet. Reports are very welcome.
+
+**Install only one copy:** if you also installed Anki Bully from a file
+(GitHub), delete that copy first. Otherwise both copies run and you get every
+message twice.
 
 **Requires** Anki 25.07 or newer.
 

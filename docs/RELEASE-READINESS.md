@@ -1,12 +1,18 @@
 # v0.3.0 release readiness
 
-Assessment for the first public desktop beta. The version stays 0.2.0 until
-the remaining manual checks below are done and this document is reviewed.
+Assessment for the first public desktop beta. The version is now 0.3.0
+(prepared 2026-12-20); nothing has been tagged or published yet.
 
-**Verdict: ready for beta once Windows and Linux have been checked by hand
-(or the release notes say plainly that they haven't), and CI is green on the
-pushed commit.** No P0 issues are open. Every P1 found in this review is
-fixed and covered by regression tests.
+**Verdict: ready to publish as a beta.** No P0 issues are open, and every P1
+found in this review is fixed and covered by regression tests. All ten CI
+jobs pass on Linux, macOS and Windows against Anki 25.7.5 and 26.9.4 (run
+[50653129494](https://github.com/johnivanov04/Anki-Bully/actions/runs/50653129494),
+commit `03fc972`). Two conditions remain:
+- **Disclose what's unchecked.** Windows and Linux haven't been checked by
+  hand: speech, OS notifications and native look and behavior are
+  unverified there. The README and every launch draft say so.
+- **Re-run CI on the release commit.** It changes only the version and the
+  docs, but CI must pass on it before tagging (RELEASE.md step 1).
 
 Severity scale:
 - **P0:** critical release blocker.
@@ -117,6 +123,8 @@ Also fixed, in test tooling only:
 
 | Kind | Status |
 |---|---|
-| Automated tests | Local: dev environment, Python 3.12 and 3.13; real Qt against Anki 25.7.5 / Qt 6.9.1 and 26.9.4 / Qt 6.11.2 (macOS); Anki 26.9.4 in an Ubuntu 24.04 container (arm64), repeated. CI matrix (Linux, macOS, Windows): must pass again after the layout and crash fixes. |
-| Headless, isolated real Anki | Phase 4 settings, Phase 5 analytics, and install → upgrade → reinstall → disable → re-enable → removal, on 25.7.5 and 26.9.4 (macOS) |
-| Native manual | macOS with Anki 26.9.4 (by the maintainer, Phases 3–5.1). **Windows and Linux: not yet**; see RELEASE.md step 3 |
+| Automated tests (CI) | **All ten jobs pass** on commit `03fc972`, run 50653129494: lint, types and tests on Python 3.12 and 3.13 (1,044 passed each); real Qt, offscreen, on ubuntu-latest, macos-latest and windows-latest × Anki 25.7.5 (Qt 6.9.1) and 26.9.4 (Qt 6.11.2) (1,124 passed on Linux and macOS; 1,127 passed and 2 skipped on Windows, which also checks the layout in its native `windows11` and `windowsvista` styles and skips 2 POSIX-permission tests); the package build; and the isolated install → upgrade → removal test (47 passed, macOS). |
+| Automated tests (local) | Dev environment, Python 3.12 and 3.13; real Qt against both Anki versions on macOS; Anki 26.9.4 in an Ubuntu 24.04 container, repeated 150 times without a crash. |
+| Headless, isolated real Anki | With the 0.3.0 version set, on Anki 25.7.5 and 26.9.4 (macOS): Phase 4 settings (21/21), Phase 5 analytics (26/26), and installing the 0.2.0 package → upgrading to 0.3.0 → reinstall → disable → re-enable → removal (47/47: the upgrade keeps settings, custom messages and unknown keys; analytics and learned timings saved by 0.3.0 survive reinstalling it) |
+| Native manual | macOS with Anki 26.9.4 (by the maintainer, Phases 3–5.1). **Windows and Linux: not yet.** Speech, OS notifications and native look and behavior are unverified there; see RELEASE.md step 3 |
+| Release package | `anki_bully-0.3.0.ankiaddon`, 115,837 bytes, 31 files, SHA-256 `7eacf29d410bb78d6d0d4d9167bb25ea761d09da65950278f96ac1617e9b5c7d`. Byte-identical when built from a clean clone, from a development folder holding real user data, and with Python 3.12 or 3.13 |

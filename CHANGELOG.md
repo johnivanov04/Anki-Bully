@@ -4,13 +4,19 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
-## Unreleased: planned 0.3.0, first public desktop beta
+## 0.3.0: First public desktop beta (prepared 2026-12-20, not yet released)
 
-Everything below ships in 0.3.0. The version stays 0.2.0 until the release
-checklist in [docs/RELEASE.md](docs/RELEASE.md) is complete.
+Phase 5 (local focus analytics and remembered learned timings) plus the
+release work for the first public beta. Requires Anki 25.07 or newer.
 
 Upgrading from 0.2.0 keeps your settings and custom messages. Saved analytics
 and learned timings carry over to later updates too.
+
+**Verified:** the automated tests pass with real Qt on macOS, Windows and Linux,
+against Anki 25.7.5 and 26.9.4 (CI run 50653129494, commit `03fc972`); this is
+offscreen, automated checking. Checked by hand only on macOS. On Windows and
+Linux, speech, OS notifications and native look and behavior haven't been
+checked by a person yet.
 
 ### Added
 
@@ -49,7 +55,7 @@ and learned timings carry over to later updates too.
 - The settings window's layout helpers moved to `integration/layout.py`
   (no visible change).
 
-### Fixed (Phase 5 finalization)
+### Fixed
 
 - **"Export failed (StorageError)" with a valid file.** The window gave up
   waiting after 10 s and reported a failure while the export carried on and
@@ -73,21 +79,6 @@ and learned timings carry over to later updates too.
   remembered timings off in the same save no longer makes one last save.
 - **Short durations show minutes and seconds** in the Focus Report:
   "2m 50s" instead of "2 min", "1h 05m" from an hour.
-
-### Development
-
-- `tools/headless/run_phase5.py`: isolated real-Anki run of a review with
-  analytics, the Focus Report, export, restore and deletion.
-- `tools/package_addon.py` builds the `.ankiaddon` from an allowlist, so
-  `meta.json` and local data (databases, side files, corrupt copies, the
-  salt) can never be packaged, even from a symlinked development install.
-  The headless drivers copy the add-on the same way. Git ignores SQLite
-  files, salts and exported reports anywhere in the checkout.
-- Tests use a temporary add-ons folder and fail if the repository's
-  `user_files` changes.
-
-### Fixed (release readiness review)
-
 - **Windows and large text: controls cut off in narrow windows.** Long
   check-box labels and rows of controls had a fixed width, so with Windows'
   larger text or a large system font they were wider than the window and
@@ -112,7 +103,6 @@ and learned timings carry over to later updates too.
   window tests); after the fix, 0 of 150.
 - **A data folder that isn't a folder** is reported as unreadable on every
   platform. Windows used to report "nothing stored".
-
 - **Updates and removal on Windows.** Anki moves `user_files` aside and
   deletes the add-on folder when updating or removing it, and Windows refuses
   while files are open. Before an update, Anki Bully now closes its database
@@ -134,6 +124,18 @@ and learned timings carry over to later updates too.
   containing markup isn't interpreted by the desktop's notification server.
 - **Plain text** for every settings or report label that shows a file name, a
   folder or a hand-edited configuration value.
+
+### Development
+
+- `tools/headless/run_phase5.py`: isolated real-Anki run of a review with
+  analytics, the Focus Report, export, restore and deletion.
+- `tools/package_addon.py` builds the `.ankiaddon` from an allowlist, so
+  `meta.json` and local data (databases, side files, corrupt copies, the
+  salt) can never be packaged, even from a symlinked development install.
+  The headless drivers copy the add-on the same way. Git ignores SQLite
+  files, salts and exported reports anywhere in the checkout.
+- Tests use a temporary add-ons folder and fail if the repository's
+  `user_files` changes.
 
 ### Release engineering
 

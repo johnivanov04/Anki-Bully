@@ -38,10 +38,14 @@ a small, free, open-source add-on that calls you out when that happens.
   nudge, not a judge.
 
 It's a **beta** (v0.3.0) for Anki 25.07+. I've used it on macOS. Windows and
-Linux pass the automated tests but ‹have / haven't› been checked by hand yet,
-so reports from those platforms would really help.
+Linux pass the automated tests, but nobody has checked the voice,
+notifications or general feel on them by hand yet, so reports from those
+platforms would really help.
 
-- AnkiWeb: ‹link› (code `‹ANKIWEB_CODE›`)
+Install it from AnkiWeb *or* from GitHub, not both: two copies would both
+run and you'd get every message twice.
+
+- AnkiWeb: https://ankiweb.net/shared/info/‹ANKIWEB_CODE› (code `‹ANKIWEB_CODE›`)
 - Source, docs and bug reports: https://github.com/johnivanov04/Anki-Bully
 
 I'd love feedback, especially on the messages. Which personality would you

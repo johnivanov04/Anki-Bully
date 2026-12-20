@@ -6,9 +6,10 @@ calls you out with a short message in the personality you choose: friendly,
 strict, or, if you ask for it, ruthless. Everything runs on your computer: no
 webcam, no account, no subscription.
 
-> **Status:** public beta preparation (v0.3.0). The current version is 0.2.0
-> and isn't on AnkiWeb yet. See the [changelog](CHANGELOG.md) and the
-> [roadmap](docs/ROADMAP.md).
+> **Status:** v0.3.0, the first public beta. Checked by hand on macOS;
+> Windows and Linux are covered by automated tests only (see
+> [Platform compatibility](#platform-compatibility)). See the
+> [changelog](CHANGELOG.md) and the [roadmap](docs/ROADMAP.md).
 
 ## Features
 
@@ -47,8 +48,13 @@ enter the add-on's code from its AnkiWeb page, then restart Anki.
 its SHA-256 checksum if you like (listed with the release), then Tools →
 Add-ons → Install from file… and restart Anki.
 
-Pick one way and stick with it: AnkiWeb and file installs live in different
-folders, so switching starts over with default settings and no saved data.
+> **⚠️ Install only one copy.** The AnkiWeb version and the file version
+> install into different folders, and Anki doesn't stop you from having
+> both. If you do, **two copies run at once**: you get every message twice,
+> and each copy has its own settings and saved data. Pick one way and stick
+> with it. If you switch, remove the other copy first (Tools → Add-ons,
+> select it, Delete), and note that the new copy starts with default settings
+> and no saved data.
 
 ## Getting started
 
@@ -132,15 +138,18 @@ Details: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Platform compatibility
 
-| Platform | Status |
-|---|---|
-| **macOS** | Used and checked by hand on Anki 26.9.4: detection, notices, OS notifications, speech, settings, Focus Report and export. |
-| **Windows** | Automated tests only (in CI, offscreen, against Anki 25.7.5 and 26.9.4). Not yet checked by hand. Speech and notifications are untested there. |
-| **Linux** | Automated tests only (in CI, offscreen, against Anki 25.7.5 and 26.9.4). Not yet checked by hand. Speech needs speech-dispatcher; notifications need a system tray. |
-| **Anki versions** | 25.07 and newer. Automated tests cover 25.7.5 (Qt 6.9) and 26.9.4 (Qt 6.11). |
+| Platform | Automated tests (CI) | Checked by hand |
+|---|---|---|
+| **macOS** | Pass on Anki 25.7.5 and 26.9.4 | Yes, on Anki 26.9.4: detection, notices, OS notifications, speech, settings, Focus Report and export |
+| **Windows** | Pass on Anki 25.7.5 and 26.9.4 | **Not yet.** Speech, OS notifications and native look and behavior are unverified |
+| **Linux** | Pass on Anki 25.7.5 and 26.9.4 | **Not yet.** Speech (needs speech-dispatcher), OS notifications (need a system tray) and native look and behavior are unverified |
+| **Anki versions** | 25.07 and newer; tests cover 25.7.5 (Qt 6.9) and 26.9.4 (Qt 6.11) | |
 
-Automated tests can't hear speech or see notifications. "Untested" above means
-nobody has confirmed them on that platform yet. Reports are very welcome.
+The automated tests run real Qt offscreen on all three systems: detection,
+settings, the Focus Report, storage, export and window layout. They can't
+hear speech, see notifications or judge how the windows look, so "not yet"
+above means nobody has confirmed those on that platform. Reports are very
+welcome.
 
 ## Known limitations
 

@@ -9,9 +9,12 @@ Paste below the description, or link to it.
 2. Enter the code `‹ANKIWEB_CODE›`, then OK.
 3. Restart Anki.
 
-Requires Anki 25.07 or newer. If you installed Anki Bully from a file
-before, remove that copy first (Tools → Add-ons → Delete): the two kinds of
-install don't share settings or data.
+Requires Anki 25.07 or newer.
+
+**Install only one copy.** If you installed Anki Bully from a file before
+(for example from GitHub), delete that copy first (Tools → Add-ons, select
+it, Delete). Anki keeps the two in different folders and would run both:
+every message twice, and two separate sets of settings and data.
 
 **Use**
 - Just review. If you stop answering for longer than usual, or switch to
