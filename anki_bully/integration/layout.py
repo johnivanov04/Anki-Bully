@@ -241,6 +241,7 @@ class Reflow(QWidget):  # type: ignore[misc, unused-ignore]
     Its minimum width is the stacked one, so a small window or large text
     never cuts a row off: the row stacks instead. Cells whose ``stretch`` is 0
     keep their natural width (left-aligned); others take the spare width.
+    An indent set with ``setContentsMargins`` counts toward both widths.
     """
 
     def __init__(
@@ -301,10 +302,17 @@ class Reflow(QWidget):  # type: ignore[misc, unused-ignore]
                 column = index % self._columns
                 widths[column] = max(widths[column], cell.sizeHint().width())
         used = [width for width in widths if width > 0]
-        margins = self._grid.contentsMargins()
         spacing = max(0, self._grid.horizontalSpacing())
-        total: int = sum(used) + spacing * max(0, len(used) - 1) + margins.left() + margins.right()
+        total: int = sum(used) + spacing * max(0, len(used) - 1) + self._margin_width()
         return total
+
+    def _margin_width(self) -> int:
+        """Left and right margins: the grid's and the widget's own (an indent set
+        with ``setContentsMargins``, which Qt keeps outside the layout)."""
+        grid = self._grid.contentsMargins()
+        own = self.contentsMargins()
+        width: int = grid.left() + grid.right() + own.left() + own.right()
+        return width
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt API name)
         widest: int = 0
@@ -312,9 +320,9 @@ class Reflow(QWidget):  # type: ignore[misc, unused-ignore]
             item = self._grid.itemAt(index)
             if item is not None and item.widget() is not None and not item.isEmpty():
                 widest = max(widest, item.minimumSize().width())  # policy-aware, like Qt's
-        margins = self._grid.contentsMargins()
-        width: int = widest + margins.left() + margins.right()
-        return QSize(width, self._grid.minimumSize().height())
+        own = self.contentsMargins()
+        width: int = widest + self._margin_width()
+        return QSize(width, self._grid.minimumSize().height() + own.top() + own.bottom())
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:  # noqa: N802 (Qt API name)
         if event is not None:

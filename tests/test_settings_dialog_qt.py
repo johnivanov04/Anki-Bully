@@ -741,6 +741,9 @@ def large_text(app: Any) -> Iterator[None]:
     app.setFont(original)
 
 
+ALERTS_TAB = 2
+
+
 def _each_tab(app: Any, win: SettingsWindow) -> Iterator[tuple[int, Any]]:
     areas = _scroll_areas(win)
     assert len(areas) == win._tabs.count()
@@ -883,6 +886,71 @@ def test_reflow_stacks_only_when_the_row_does_not_fit(app: Any) -> None:
     assert not row.stacked, "side by side again once there is room"
     row.close()
     row.deleteLater()
+
+
+def test_an_indented_reflow_counts_its_indent(app: Any) -> None:
+    """Windows CI (Phase 5.2B): the voice row is indented with the row's own contents
+    margins, which the row's widths left out, so at the minimum size its combo box was
+    squeezed by exactly the indent ("QComboBox squeezed to 542 < 562")."""
+    from anki_bully.integration.layout import Reflow
+
+    label = qt.QLabel("Voice type:")
+    combo = qt.QComboBox()
+    combo.addItems(["A long choice that sets the combo box's minimum", "Short"])
+    row = Reflow([label, combo])
+    indent = 37
+    row.setContentsMargins(indent, 3, 0, 5)
+    row.show()
+    cells = (label, combo)
+
+    def squeezed() -> list[str]:
+        return [
+            type(w).__name__
+            for w in cells
+            if w.width() < qt.QWidgetItem(w).minimumSize().width()
+            or w.x() + w.width() > row.width()
+        ]
+
+    widest = max(qt.QWidgetItem(w).minimumSize().width() for w in cells)
+    assert row.minimumSizeHint().width() == widest + indent
+    row.resize(row.minimumSizeHint().width(), row.minimumSizeHint().height() + 100)
+    app.processEvents()
+    assert row.stacked
+    assert squeezed() == []
+    assert min(w.x() for w in cells) >= indent, "the indent is kept"
+    side_by_side = sum(w.sizeHint().width() for w in cells) + row._grid.horizontalSpacing()
+    row.resize(side_by_side + indent - 1, 200)  # fits without the indent, not with it
+    app.processEvents()
+    assert row.stacked, "stacks rather than squeezing a cell into the indent"
+    assert squeezed() == []
+    row.resize(side_by_side + indent, 200)
+    app.processEvents()
+    assert not row.stacked
+    assert squeezed() == []
+    row.close()
+    row.deleteLater()
+
+
+@pytest.mark.parametrize("scale", [2.4, 2.8])
+def test_the_alerts_tab_fits_very_large_text(app: Any, store: Store, scale: float) -> None:
+    """Text this large widens the voice combo box past the minimum window here, as
+    Windows' fonts did at 1.6x: the indented voice row must still fit."""
+    original = qt.QFont(app.font())
+    bigger = qt.QFont(original)
+    bigger.setPointSizeF(original.pointSizeF() * scale)
+    app.setFont(bigger)
+    win = SettingsWindow(None, _hooks(store))
+    win.show()
+    try:
+        win.dialog.resize(win.dialog.minimumSize())
+        for index, area in _each_tab(app, win):
+            if index == ALERTS_TAB:
+                assert qt_layout.clipped(area) == []
+                combo = win._voice_type
+                assert combo.width() >= combo.minimumSizeHint().width()
+    finally:
+        win.close()
+        app.setFont(original)
 
 
 def _report_window() -> Any:

@@ -1026,4 +1026,8 @@ notifications or native rendering.
   clip's length plus 3 s in case Qt never reports it.
 - **First playback** creates the media player (about 70–90 ms on macOS,
   once per run); it is created in advance when the natural voice is chosen.
-- **Windows and Linux** playback hasn't been heard by a person.
+- **Windows and Linux** playback hasn't been heard by a person. Their CI
+  runners have no audio output device: there, the tests prove that Ogg Opus
+  decodes and that playback state, errors and release behave, not that
+  anything is audible. Without a device, Qt plays a recording silently and
+  reports its end on time, as system speech is silent there too.

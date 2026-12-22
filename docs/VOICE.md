@@ -203,10 +203,18 @@ sine tones and deliberately broken files (`tests/voice_fixtures.py`).
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
-| Qt Multimedia loads | Yes (both Anki versions) | Expected (same wheels); unverified | Needs `libpulse` (PulseAudio, or PipeWire's compatibility library); without it, system voice |
-| Real decoding, end-of-clip, errors (offscreen tests) | Pass, Qt 6.9 and 6.11 | CI only | Pass in a Linux container (arm64, Qt 6.11, with `libpulse0`); CI on x86-64 |
-| Heard by a person | Not yet | No | No |
+| Qt Multimedia loads | Yes (both Anki versions) | Yes in CI (run 51175362935, both versions) | Needs `libpulse` (PulseAudio, or PipeWire's compatibility library); without it, system voice. Yes in CI with `libpulse0` |
+| Audio output devices on the test machines | 2 (local and CI) | **0** on the CI runners | **0** on the CI runners and in the container |
+| Ogg Opus and WAV decode fully (`QAudioDecoder`, no device needed) | Pass, Qt 6.9 and 6.11 | Added after run 51175362935; next CI run | Pass in a Linux container (arm64, Qt 6.11, no device) |
+| The add-on's player opens a recording (length, audio stream) and rejects a damaged one | Pass | Rejection passed in CI; Opus loading in the next CI run | Pass in the container |
+| End of clip, errors, cancellation, file release, repeated create/destroy | Pass with a real device | Pass in CI without a device | Pass in CI and the container without a device |
+| Heard by a person | Yes (private recordings, by the user) | No | No |
 | Card audio interaction | Hook verified headless; not yet by ear | Unverified | Unverified |
+
+Without an output device, Qt Multimedia "plays" a valid recording silently
+and reports its end on time (checked in the Linux container), just as
+system speech is silent there. The tests on device-less runners therefore
+prove decoding and playback state, never that anything is heard.
 
 ## Manual checks
 

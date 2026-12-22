@@ -672,3 +672,17 @@ def test_logs_never_contain_message_text(
     rig.say(SpokenPart(SECRET, None))
     for text in (HELLO, ESCALATE_2, SECRET):
         assert text not in log.text
+
+
+def test_the_opus_test_tone_is_intact() -> None:
+    """The embedded Ogg Opus fixture (a synthetic sine tone) decodes to the bytes it
+    was made as; the Qt tests decode and play it on every CI platform."""
+    import hashlib
+
+    from tests.voice_fixtures import TONE_OPUS_SHA256, tone_opus
+
+    data = tone_opus()
+    assert hashlib.sha256(data).hexdigest() == TONE_OPUS_SHA256
+    assert data.startswith(b"OggS")
+    assert b"OpusHead" in data[:64]
+    assert len(data) < 2_000

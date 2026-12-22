@@ -27,9 +27,22 @@ from anki_bully.core.distraction import DistractionKind  # noqa: E402
 from anki_bully.core.messages import MESSAGES, Personality, SpokenPart  # noqa: E402
 from anki_bully.core.voice import VoiceType  # noqa: E402
 from anki_bully.integration.voice import QtClipPlayer, VoiceChannel  # noqa: E402
-from tests.voice_fixtures import install_voice, tone_wav, unsupported_wav  # noqa: E402
+from tests.voice_fixtures import (  # noqa: E402
+    TONE_OPUS_SECONDS,
+    install_voice,
+    tone_opus,
+    tone_wav,
+    unsupported_wav,
+)
 
 TIMEOUT = 8.0
+
+# Synthetic tones: (file name, bytes, length in seconds). Ogg Opus is the shipping
+# format; WAV is what the other tests generate.
+TONES = {
+    "opus": ("tone.ogg", tone_opus(), TONE_OPUS_SECONDS),
+    "wav": ("tone.wav", tone_wav(0.3), 0.3),
+}
 
 
 @pytest.fixture(scope="module")
@@ -55,11 +68,17 @@ def wait_until(app: Any, done: Any, timeout: float = TIMEOUT) -> None:
         app.processEvents(qt.QEventLoop.ProcessEventsFlag.AllEvents, 20)
 
 
-def test_a_valid_clip_plays_to_its_end_or_reports_why_not(app: Any, tmp_path: Path) -> None:
-    """With an audio device the end is reported; without one (some CI machines) Qt
-    reports an error. Either way it's never silent and never crashes."""
-    clip = tmp_path / "tone.wav"
-    clip.write_bytes(tone_wav(0.3))
+@pytest.mark.parametrize("fmt", TONES)
+def test_a_valid_clip_plays_to_its_end_or_reports_why_not(
+    app: Any, tmp_path: Path, fmt: str
+) -> None:
+    """With an audio device the clip plays to its end. Without one (the Windows and Linux
+    CI runners have none) Qt either plays it silently to its end (seen on Linux) or
+    reports an error: either way an outcome is reported and nothing crashes. Decoding
+    itself is checked without a device below."""
+    name, data, _seconds = TONES[fmt]
+    clip = tmp_path / name
+    clip.write_bytes(data)
     events = Events()
     player = QtClipPlayer(None, events.on_finished, events.on_error)
     try:
@@ -72,6 +91,64 @@ def test_a_valid_clip_plays_to_its_end_or_reports_why_not(app: Any, tmp_path: Pa
             assert events.errors == []
     finally:
         player.shutdown()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("fmt", TONES)
+def test_recordings_decode_without_an_audio_device(app: Any, tmp_path: Path, fmt: str) -> None:
+    """Decoding needs no output device, so this runs for real on every CI runner
+    (Windows and Linux have none): Anki's bundled FFmpeg decodes the whole tone. It
+    proves decoding only, not that anything is heard."""
+    name, data, seconds = TONES[fmt]
+    clip = tmp_path / name
+    clip.write_bytes(data)
+    decoder = multimedia.QAudioDecoder()
+    decoded: list[int] = []
+    errors: list[str] = []
+    done: list[bool] = []
+    decoder.bufferReady.connect(lambda: decoded.append(decoder.read().duration()))
+    decoder.error.connect(lambda error: errors.append(error.name))
+    decoder.finished.connect(lambda: done.append(True))
+    try:
+        decoder.setSource(qt.QUrl.fromLocalFile(str(clip)))
+        decoder.start()
+        wait_until(app, lambda: done or errors)
+        assert errors == []
+        assert done, "decoding never finished"
+        assert sum(decoded) / 1e6 == pytest.approx(seconds, abs=0.05)
+    finally:
+        decoder.stop()
+        # The callbacks capture the decoder: disconnect them so no cycle keeps a
+        # wrapper for an object Qt is about to delete.
+        for signal in (decoder.bufferReady, decoder.error, decoder.finished):
+            signal.disconnect()
+        decoder.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("fmt", [*TONES, "garbage"])
+def test_the_player_loads_recordings_without_an_audio_device(
+    app: Any, tmp_path: Path, fmt: str
+) -> None:
+    """The same QMediaPlayer the add-on uses opens a valid recording (length and audio
+    stream known) and rejects a damaged one, with or without an output device."""
+    name, data, seconds = TONES.get(fmt, ("bad.ogg", b"OggS" + b"\x00" * 4000, 0.0))
+    clip = tmp_path / name
+    clip.write_bytes(data)
+    player = multimedia.QMediaPlayer()
+    status = multimedia.QMediaPlayer.MediaStatus
+    try:
+        player.setSource(qt.QUrl.fromLocalFile(str(clip)))
+        wait_until(app, lambda: player.mediaStatus() in (status.LoadedMedia, status.InvalidMedia))
+        if fmt == "garbage":
+            assert player.mediaStatus() == status.InvalidMedia
+        else:
+            assert player.mediaStatus() == status.LoadedMedia
+            assert player.hasAudio()
+            assert player.duration() / 1000 == pytest.approx(seconds, abs=0.05)
+    finally:
+        player.setSource(qt.QUrl())
+        player.deleteLater()
         app.processEvents()
 
 
@@ -129,35 +206,30 @@ def test_repeated_creation_and_destruction(app: Any, tmp_path: Path) -> None:
     app.processEvents()
 
 
-def test_the_channel_falls_back_when_real_playback_fails(app: Any, tmp_path: Path) -> None:
-    """End to end with real Qt Multimedia: a clip Qt can't decode, then the system voice."""
-    line = MESSAGES[Personality.FRIENDLY][DistractionKind.INACTIVITY][0]
-    folder = tmp_path / "natural"
-    install_voice(folder, [(Personality.FRIENDLY, line)], audio=unsupported_wav())
+class System:
+    """A system voice that only records what it was asked to say."""
 
-    class System:
-        volume = 0.0
-        unavailable_reason = None
+    volume = 0.0
+    unavailable_reason = None
 
-        def __init__(self) -> None:
-            self.spoken: list[str] = []
+    def __init__(self) -> None:
+        self.spoken: list[str] = []
 
-        def prepare(self) -> None: ...
+    def prepare(self) -> None: ...
 
-        def is_speaking(self) -> bool:
-            return False
+    def is_speaking(self) -> bool:
+        return False
 
-        def speak(self, text: str, *, volume: float | None = None, tag: str = "") -> bool:
-            self.spoken.append(text)
-            return True
+    def speak(self, text: str, *, volume: float | None = None, tag: str = "") -> bool:
+        self.spoken.append(text)
+        return True
 
-        def stop(self, tag: str | None = None) -> None: ...
+    def stop(self, tag: str | None = None) -> None: ...
 
-        def shutdown(self) -> None: ...
+    def shutdown(self) -> None: ...
 
-    system = System()
-    timers: list[Any] = []
 
+def _real_channel(folder: Path, system: System, timers: list[Any]) -> VoiceChannel:
     def start_timer(ms: int, callback: Any) -> Any:
         timer = qt.QTimer()
         timer.setSingleShot(True)
@@ -166,7 +238,7 @@ def test_the_channel_falls_back_when_real_playback_fails(app: Any, tmp_path: Pat
         timers.append(timer)
         return timer
 
-    channel = VoiceChannel(
+    return VoiceChannel(
         system=system,
         folder=folder,
         logger=logging.getLogger("test.voice.qt"),
@@ -174,11 +246,52 @@ def test_the_channel_falls_back_when_real_playback_fails(app: Any, tmp_path: Pat
         player_factory=lambda f, e: QtClipPlayer(None, f, e),
         voice_type=VoiceType.NATURAL,
     )
+
+
+def test_the_channel_falls_back_when_real_playback_fails(app: Any, tmp_path: Path) -> None:
+    """End to end with real Qt Multimedia: a clip Qt can't decode, then the system voice."""
+    line = MESSAGES[Personality.FRIENDLY][DistractionKind.INACTIVITY][0]
+    folder = tmp_path / "natural"
+    install_voice(folder, [(Personality.FRIENDLY, line)], audio=unsupported_wav())
+    system = System()
+    timers: list[Any] = []
+    channel = _real_channel(folder, system, timers)
     try:
         assert channel.speak(line, parts=(SpokenPart(line, Personality.FRIENDLY),), volume=0.0)
         wait_until(app, lambda: system.spoken)
         assert system.spoken == [line]
         assert not channel.is_speaking()
+    finally:
+        channel.shutdown()
+        app.processEvents()
+
+
+def test_the_channel_plays_an_opus_recording_or_falls_back(app: Any, tmp_path: Path) -> None:
+    """End to end in the shipping format. With an output device the recording plays to
+    its end and the system voice isn't used; without one (Windows and Linux CI) the
+    message is still spoken, by the system voice. Never both, never neither."""
+    line = MESSAGES[Personality.STRICT][DistractionKind.FOCUS_LOSS][0]
+    folder = tmp_path / "natural"
+    install_voice(
+        folder,
+        [(Personality.STRICT, line)],
+        audio=tone_opus(),
+        seconds=TONE_OPUS_SECONDS,
+        suffix=".ogg",
+    )
+    system = System()
+    timers: list[Any] = []
+    channel = _real_channel(folder, system, timers)
+    try:
+        assert channel.natural_status().recorded == 1
+        assert channel.speak(line, parts=(SpokenPart(line, Personality.STRICT),), volume=0.0)
+        assert channel.is_speaking()
+        wait_until(app, lambda: not channel.is_speaking())
+        assert not channel.is_speaking(), "the recording never ended"
+        if multimedia.QMediaDevices.audioOutputs():
+            assert system.spoken == [], "played the recording, no fallback"
+        else:
+            assert system.spoken in ([], [line])
     finally:
         channel.shutdown()
         app.processEvents()

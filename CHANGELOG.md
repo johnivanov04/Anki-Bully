@@ -28,8 +28,18 @@ like 0.3.0 except for the new setting.
   synthetic tones) and `tools/voices/install_private_voice.py` (private
   development recordings, never packaged).
 
+### Fixed
+
+- Settings → Alerts: the indented Voice type row left its indent out of its
+  minimum width, so with wide fonts (Windows CI at 1.6× text, or any
+  platform at about 2.4×) the voice choice was squeezed by exactly the indent
+  at the minimum window size. Rows now count their own margins.
+
 ### Changed
 
+- Automated checks now decode the shipping format (Ogg Opus, a synthetic
+  tone) and open it with the add-on's player on every platform, including
+  CI runners without an audio device.
 - CI installs `libpulse0` on Linux, which Qt Multimedia needs, and prints
   the Qt and audio environment.
 - The privacy statement now mentions bundled recordings played locally.
