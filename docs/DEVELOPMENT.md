@@ -59,10 +59,17 @@ Use `tools/ci/anki-25.7.5.txt` for the oldest supported release. Without the
 constraints, pip picks the newest PyQt6 even for an old `aqt`, which isn't
 what that Anki release ships.
 
-**Layout tests** check geometry, not pixel sizes: at the minimum window size,
-with normal and 1.6× text, in every Qt style available offscreen, nothing
-may extend past the visible width or be squeezed below its minimum
-(`tests/qt_layout.py`). The native macOS style isn't among them: Qt 6.9
+**Layout tests** check geometry, not pixel sizes: at the minimum, default
+and a wide window size, at 1.0×–2.8× text and at the text widths Windows CI
+produced, in every Qt style available offscreen, nothing may extend past
+the visible width, be squeezed below its minimum or be shorter than its
+wrapped text (`tests/qt_layout.py`, `tests/test_responsive_qt.py`). Windows
+CI's offscreen fonts draw text about 2.3× wider than macOS or Linux at the
+same scale, so `qt_layout.sized_font` also sizes text by the pixel width of
+a reference sentence (`WINDOWS_CI_TEXT`): what fails on Windows fails
+locally too. A failing page prints its layout tree with each item's minimum
+width (`qt_layout.explain_minimum_width`), which names the control that
+can't shrink. The native macOS style isn't among them: Qt 6.9
 crashes painting tabs with it on the offscreen platform, with or without the
 add-on. Check it natively instead: manual rows 70–73, and when changing
 layouts, run the same `qt_layout.clipped` check from a script on macOS

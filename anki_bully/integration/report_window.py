@@ -78,6 +78,9 @@ from . import data_actions
 from .layout import (
     PAGE_MARGINS,
     SPACING,
+    FitChrome,
+    Reflow,
+    WrapPushButton,
     apply_size,
     fit_minimum_width,
     heading_font,
@@ -349,6 +352,7 @@ class ReportWindow:
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setSizeGripEnabled(True)
         apply_size(dialog, PREFERRED_SIZE, MINIMUM_SIZE)
+        FitChrome(dialog, dialog.minimumHeight())  # owned by the dialog
         dialog.finished.connect(self._on_finished)
         release_when_destroyed(self, dialog)
         self._heading_font = heading_font(dialog)
@@ -469,6 +473,7 @@ class ReportWindow:
     def _build_content(self, layout: QVBoxLayout) -> None:
         self._title = QLabel()
         self._title.setFont(self._title_font)
+        self._title.setWordWrap(True)
         self._title.setAccessibleName("Report period")
         layout.addWidget(self._title)
         self._subtitle = self._note("")
@@ -482,7 +487,7 @@ class ReportWindow:
         self._empty_title.setWordWrap(True)
         self._empty_text = QLabel()
         self._empty_text.setWordWrap(True)
-        empty_settings = QPushButton("&Open Settings…")
+        empty_settings = WrapPushButton("&Open Settings…")
         empty_settings.clicked.connect(lambda _checked=False: self._hooks.open_settings())
         self._empty_settings = empty_settings
         empty_column.addWidget(self._empty_title)
@@ -512,10 +517,11 @@ class ReportWindow:
 
         kinds = section(metrics, "Distractions by type", self._heading_font)
         self._kind_rows: dict[DistractionKind, tuple[QLabel, QProgressBar]] = {}
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(SPACING * 2)
-        grid.setVerticalSpacing(SPACING)
-        for row, (kind, label) in enumerate(KIND_LABELS.items()):
+        # Nested, like the grid it replaces: on macOS a progress bar's layout margin
+        # would otherwise shorten the gap to the note below.
+        rows = QVBoxLayout()
+        rows.setSpacing(SPACING)
+        for kind, label in KIND_LABELS.items():
             name = QLabel(label)
             name.setWordWrap(True)  # beside its value while it fits, else wrapped
             bar = QProgressBar()
@@ -523,14 +529,14 @@ class ReportWindow:
             bar.setTextVisible(False)
             bar.setAccessibleName(f"{label}: share of detected distraction time")
             bar.setMaximumHeight(10)
-            value = self._note("")
-            value.setWordWrap(False)
-            grid.addWidget(name, row * 2, 0)
-            grid.addWidget(value, row * 2, 1, Qt.AlignmentFlag.AlignRight)
-            grid.addWidget(bar, row * 2 + 1, 0, 1, 2)
+            value = self._note("")  # wraps too, so it never sets the window's width
+            # The value at the right of its name while both fit, else below it.
+            rows.addWidget(
+                Reflow([name, value], stretch=(1, 0), spacing=SPACING * 2, fit="minimum")
+            )
+            rows.addWidget(bar)
             self._kind_rows[kind] = (value, bar)
-        grid.setColumnStretch(0, 1)
-        kinds.addLayout(grid)
+        kinds.addLayout(rows)
         self._kind_note = self._note(
             "Episodes are counted per detector, so one incident can include both. Time is "
             "counted once: while both apply, it goes to switching away."
@@ -552,8 +558,6 @@ class ReportWindow:
         learning = section(layout, "Learned timings", self._heading_font)
         self._learning_rows: dict[ReviewPhase, tuple[QLabel, QProgressBar]] = {}
         for phase, label in PHASE_LABELS.items():
-            line = QHBoxLayout()
-            line.setSpacing(SPACING * 2)
             name = QLabel(label)
             name.setMinimumWidth(name.fontMetrics().horizontalAdvance("Questions") + 8)
             text = QLabel()
@@ -563,10 +567,16 @@ class ReportWindow:
             bar.setMaximumWidth(120)
             bar.setMaximumHeight(10)
             bar.setAccessibleName(f"{label}: learning progress")
-            line.addWidget(name)
-            line.addWidget(text, 1)
-            line.addWidget(bar)
-            learning.addLayout(line)
+            # Side by side while it fits, else stacked (large text, narrow window).
+            learning.addWidget(
+                Reflow(
+                    [name, text, bar],
+                    stretch=(0, 1, 0),
+                    spacing=SPACING * 2,
+                    fit="minimum",
+                    vertical="fill",  # like the box layout it replaces
+                )
+            )
             self._learning_rows[phase] = (text, bar)
         self._learning_note = self._note("")
         learning.addWidget(self._learning_note)

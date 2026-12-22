@@ -34,6 +34,26 @@ like 0.3.0 except for the new setting.
   minimum width, so with wide fonts (Windows CI at 1.6× text, or any
   platform at about 2.4×) the voice choice was squeezed by exactly the indent
   at the minimum window size. Rows now count their own margins.
+- Large text no longer pushes the settings window or the Focus Report wider
+  than the window (Windows CI at 2.4× and 2.8× text: the Alerts page was 886
+  and 1026 px wide in a 680 px window). The cause was general: some controls
+  were as wide as their whole text, and some rows never stacked. Now:
+  - Combo boxes, push buttons and radio buttons wrap their text when
+    narrow (`WrapComboBox`, `WrapPushButton`, `WrapRadioButton`, like the
+    existing `WrapCheckBox`): only the longest word must fit. At ordinary
+    sizes they're the native controls, unchanged.
+  - The privacy points, the report's breakdown and learned-timing rows, and
+    the volume and reminder rows stack when they don't fit side by side.
+  - Headings, form labels and the report's values wrap.
+- The window's own buttons (Save, Cancel, Restore Defaults; Export CSV,
+  Settings, Close) stack vertically when they don't fit in a row, instead of
+  being squeezed. The window also grows tall enough for wrapped warning
+  banners.
+- A scrolling page could stay sized for text that had since rewrapped, so
+  its bottom was cut off out of reach of the scroll bar. Seen with large
+  text in the report's tiles and on the Alerts tab after resizing.
+- At ordinary text sizes nothing looks different: offscreen and native
+  macOS renders at 1.0× and 1.6× text are pixel-identical to before.
 
 ### Changed
 
@@ -43,6 +63,11 @@ like 0.3.0 except for the new setting.
 - CI installs `libpulse0` on Linux, which Qt Multimedia needs, and prints
   the Qt and audio environment.
 - The privacy statement now mentions bundled recordings played locally.
+- Layout tests (`tests/test_responsive_qt.py`) cover every settings tab and
+  every Focus Report state in every offscreen Qt style, at 1.0×–2.8× text
+  and at the text widths Windows CI produced, at the minimum, default and a
+  wide width, and while resizing back and forth. A failure prints the layout
+  tree that made the page too wide (`qt_layout.explain_minimum_width`).
 
 ## 0.3.0: First public desktop beta (prepared 2026-12-20, not yet released)
 

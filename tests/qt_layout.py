@@ -19,14 +19,22 @@ from aqt.qt import (
     QApplication,
     QComboBox,
     QEvent,
+    QFont,
+    QFontMetrics,
+    QFormLayout,
+    QGridLayout,
+    QLayout,
+    QLayoutItem,
     QPoint,
     QScrollArea,
     QStyleFactory,
+    QTabBar,
+    QToolButton,
     QWidget,
     QWidgetItem,
 )
 
-from anki_bully.integration.layout import Reflow, WrapCheckBox
+from anki_bully.integration.layout import SCREEN_FRACTION, Reflow, WrapCheckBox
 
 sip: Any = vars(_qt)["sip"]  # re-exported by aqt.qt, though not in its type stubs
 
@@ -43,7 +51,9 @@ def _inside_a_control(widget: QWidget, page: QWidget) -> bool:
 
 def clipped(area: QScrollArea) -> list[str]:
     """Visible widgets of ``area``'s page that are cut off: past the visible width,
-    narrower than their own minimum, or shorter than their (wrapped) text needs."""
+    narrower than their own minimum, or shorter than their (wrapped) text needs.
+    Widgets drawn by a style, and text that wraps (labels, ``Wrap*`` controls),
+    are covered alike; :func:`explain_minimum_width` says why a page is too wide."""
     page = area.widget()
     viewport = area.viewport()
     assert page is not None
@@ -61,11 +71,183 @@ def clipped(area: QScrollArea) -> list[str]:
         minimum = QWidgetItem(widget).minimumSize().width()
         if widget.width() < minimum:
             problems.append(f"{name} squeezed to {widget.width()} < {minimum}")
-        if isinstance(widget, WrapCheckBox) and widget.height() < widget.heightForWidth(
-            widget.width()
+        # Wrapping text (labels, Wrap* controls): tall enough for every wrapped line.
+        if (
+            widget.layout() is None
+            and widget.hasHeightForWidth()
+            and widget.height() < widget.heightForWidth(widget.width())
         ):
-            problems.append(f"{name} too short for its wrapped text")
+            problems.append(
+                f"{name} too short for its wrapped text: "
+                f"{widget.height()} < {widget.heightForWidth(widget.width())}"
+            )
     return problems
+
+
+# -- Text sizes ----------------------------------------------------------------------------------
+
+#: Text is sized by how wide this sentence is drawn, as well as by plain scale factors.
+REFERENCE_TEXT = "Read messages aloud (AI-generated natural voice)"
+
+#: Windows CI's offscreen fonts draw text far wider than macOS's or Linux's at the same
+#: scale: there, 2.4x and 2.8x made the Alerts page 886 and 1026 px wide, widths that
+#: need about 5.5x and 6.5x here. So besides scale factors, tests use these sentence
+#: widths in pixels, the same on every platform: what failed on Windows is checked
+#: everywhere.
+WINDOWS_CI_TEXT = {"windows-2.4x": 1420, "windows-2.8x": 1660}
+
+#: Every text size the layout tests use: scale factors, then Windows CI's widths.
+TEXT_SIZES: list[float | str] = [1.0, 1.6, 2.0, 2.4, 2.8, *WINDOWS_CI_TEXT]
+
+
+def sized_font(base: QFont, size: float | str) -> QFont:
+    """``base`` scaled by ``size``, or sized so :data:`REFERENCE_TEXT` is as wide as
+    the named :data:`WINDOWS_CI_TEXT` width (within a pixel or two)."""
+    font = QFont(base)
+    if isinstance(size, float):
+        font.setPointSizeF(base.pointSizeF() * size)
+        return font
+    target = WINDOWS_CI_TEXT[size]
+    low, high = base.pointSizeF(), base.pointSizeF() * 12
+    for _ in range(30):
+        middle = (low + high) / 2
+        font.setPointSizeF(middle)
+        if QFontMetrics(font).horizontalAdvance(REFERENCE_TEXT) < target:
+            low = middle
+        else:
+            high = middle
+    font.setPointSizeF(high)
+    return font
+
+
+# -- The fixed parts of a window -------------------------------------------------------------------
+
+
+def screen_height_limit(window: QWidget) -> int:
+    """The tallest a window may get (the add-on's share of the screen's height)."""
+    screen = window.screen()
+    assert screen is not None
+    return int(screen.availableGeometry().height() * SCREEN_FRACTION[1])
+
+
+def chrome_problems(window: QWidget) -> tuple[list[str], list[str]]:
+    """Problems with the controls around a window's scrolling pages (banners, the
+    Enable check box, tab bar, button rows): ``(widths, heights)``.
+
+    ``widths`` lists controls cut off at the right or squeezed narrower than their
+    minimum: never acceptable. ``heights`` lists controls shorter than their
+    wrapped text needs, which only a screen too short for the window may cause
+    (see :func:`screen_height_limit`).
+    """
+    areas = window.findChildren(QScrollArea)
+    widths: list[str] = []
+    heights: list[str] = []
+    for widget in window.findChildren(QWidget):
+        if (
+            not widget.isVisibleTo(window)
+            or widget.parentWidget() is None
+            or any(area.isAncestorOf(widget) for area in areas)
+            or _inside_a_control(widget, window)
+            or isinstance(widget, QToolButton)  # a tab bar's scroll arrows
+        ):
+            continue
+        name = _label(widget)
+        right = widget.mapTo(window, QPoint(0, 0)).x() + widget.width()
+        if right > window.width():
+            widths.append(f"{name} ends at {right}, past {window.width()}")
+        minimum = QWidgetItem(widget).minimumSize().width()
+        if widget.width() < minimum and not isinstance(widget, QTabBar):  # scrolls its tabs
+            widths.append(f"{name} squeezed to {widget.width()} < {minimum}")
+        if (
+            widget.layout() is None
+            and widget.hasHeightForWidth()
+            and widget.height() < widget.heightForWidth(widget.width())
+        ):
+            heights.append(
+                f"{name} too short: {widget.height()} < {widget.heightForWidth(widget.width())}"
+            )
+    return widths, heights
+
+
+def _label(widget: QWidget) -> str:
+    text = getattr(widget, "text", None)
+    shown = text() if callable(text) else ""
+    if not shown and isinstance(widget, QComboBox):
+        shown = widget.currentText()
+    shown = str(shown).replace("\n", " ")
+    return f"{type(widget).__name__} {shown[:40]!r}"
+
+
+def explain_minimum_width(root: QWidget, available: int, *, everything: bool = False) -> list[str]:
+    """Why ``root`` can't be narrower than its minimum: its layout tree, with each
+    item's minimum width.
+
+    A layout or widget whose minimum exceeds the room it has is expanded, listing
+    every child (with its grid cell) and expanding, in turn, the children too wide
+    for the room left inside the margins. So a failure points straight at the
+    widgets that can't shrink, or at a row whose columns add up to too much. Each
+    widget line shows its minimum, ``minimumSizeHint``, ``sizeHint``, horizontal
+    size policy and actual geometry. A diagnostic for failure messages; it asserts
+    nothing. ``everything`` expands the whole tree.
+    """
+    lines: list[str] = []
+
+    def describe(widget: QWidget) -> str:
+        geometry = widget.geometry()
+        return (
+            f"{_label(widget)} (minimumSizeHint {widget.minimumSizeHint().width()}, "
+            f"sizeHint {widget.sizeHint().width()}, "
+            f"{widget.sizePolicy().horizontalPolicy().name}, "
+            f"at x={geometry.x()} w={geometry.width()})"
+        )
+
+    def visit_widget(depth: int, widget: QWidget, minimum: int, room: int, cell: str) -> None:
+        lines.append(f"{'  ' * depth}{minimum:>5}{cell} {describe(widget)}")
+        layout = widget.layout()
+        if layout is None or isinstance(widget, (QComboBox, QAbstractSpinBox)):
+            return
+        if minimum <= room and not everything:
+            return
+        own = widget.contentsMargins()
+        visit_layout(depth + 1, layout, room - own.left() - own.right(), "")
+        if own.left() or own.right():
+            lines.append(
+                f"{'  ' * (depth + 1)}(plus the widget's own margins {own.left()}+{own.right()})"
+            )
+
+    def visit_layout(depth: int, layout: QLayout, room: int, cell: str) -> None:
+        margins = layout.contentsMargins()
+        lines.append(
+            f"{'  ' * depth}{layout.minimumSize().width():>5}{cell} {type(layout).__name__} "
+            f"(margins {margins.left()}+{margins.right()})"
+        )
+        inner = room - margins.left() - margins.right()
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item is None or item.isEmpty():
+                continue
+            where = ""
+            if isinstance(layout, QGridLayout):
+                row, column, _rows, _columns = layout.getItemPosition(index)
+                where = f" [row {row}, col {column}]"
+            elif isinstance(layout, QFormLayout):
+                row, role = layout.getItemPosition(index)
+                where = f" [row {row}, {getattr(role, 'name', role)}]"
+            visit_item(depth + 1, item, inner, where)
+
+    def visit_item(depth: int, item: QLayoutItem, room: int, cell: str) -> None:
+        minimum = item.minimumSize().width()
+        widget = item.widget()
+        if widget is not None:
+            visit_widget(depth, widget, minimum, room, cell)
+        elif (inner := item.layout()) is not None:
+            if minimum > room or everything:
+                visit_layout(depth, inner, room, cell)
+            else:
+                lines.append(f"{'  ' * depth}{minimum:>5}{cell} {type(inner).__name__}")
+
+    visit_widget(0, root, QWidgetItem(root).minimumSize().width(), available, "")
+    return lines
 
 
 def offscreen_styles() -> list[str]:
@@ -86,6 +268,15 @@ def rearranged(page: QWidget) -> list[str]:
         if box.isVisibleTo(page) and not box._native()  # not drawn as a plain check box
     ]
     return found
+
+
+def wrapped_controls(page: QWidget) -> list[str]:
+    """Wrapping controls (``Wrap*``) drawn wrapped rather than as native controls."""
+    return [
+        _label(widget)
+        for widget in page.findChildren(QWidget)
+        if widget.isVisibleTo(page) and getattr(widget, "wrapped", False) is True
+    ]
 
 
 def settle(app: Any) -> None:

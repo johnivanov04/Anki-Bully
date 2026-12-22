@@ -150,9 +150,11 @@ Run all four before reporting work as done.
   accessible description. Use `_section` headings, not group boxes, and keep
   `fit_size` so the window fits small screens. Keep the tab widget out of
   document mode (it hides the selected tab on macOS).
-- Qt windows must survive any width, font and style: long check-box labels
-  use `layout.WrapCheckBox`, rows of controls use `layout.Reflow`, and form
-  labels wrap (`WrapLongRows`). Never fix pixel widths to make text fit.
+- Qt windows must survive any width, font and style: in pages, use
+  `layout.WrapCheckBox`, `WrapRadioButton`, `WrapComboBox` and
+  `WrapPushButton` (never the plain Qt classes), put rows of controls in a
+  `layout.Reflow`, and make labels and headings wrap (a test enforces it).
+  Dialogs install `layout.FitChrome`. Never fix pixel widths to make text fit.
   Layout tests assert geometry (`tests/qt_layout.clipped`), never pixel
   sizes or column counts, which differ per platform.
 - Never keep Python references to objects Qt created itself (standard

@@ -35,13 +35,11 @@ from typing import TYPE_CHECKING, Any
 
 from aqt.qt import (
     QButtonGroup,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFont,
     QFormLayout,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -85,8 +83,12 @@ from .layout import (
     SCREEN_FRACTION,
     SECTION_GAP,
     SPACING,
+    FitChrome,
     Reflow,
     WrapCheckBox,
+    WrapComboBox,
+    WrapPushButton,
+    WrapRadioButton,
     apply_size,
     escape,
     fit_minimum_width,
@@ -159,6 +161,7 @@ class SettingsWindow:
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setSizeGripEnabled(True)
         self._apply_size()
+        FitChrome(dialog, dialog.minimumHeight())  # owned by the dialog
         dialog.finished.connect(self._on_finished)
         release_when_destroyed(self, dialog)
         self._previews = hooks.make_previews(dialog)
@@ -190,15 +193,16 @@ class SettingsWindow:
         self._load_banner.setVisible(bool(self._session.load_warnings))
         layout.addWidget(self._load_banner)
 
-        self._external_banner = QWidget()
-        external_row = QHBoxLayout(self._external_banner)
-        external_row.setContentsMargins(0, 0, 0, 0)
-        external_row.addWidget(
-            self._banner("These settings were changed elsewhere after this window opened."), 1
-        )
-        reload_button = QPushButton("&Reload")
+        reload_button = WrapPushButton("&Reload")
         reload_button.clicked.connect(lambda _checked=False: self._reload())
-        external_row.addWidget(reload_button)
+        self._external_banner = Reflow(
+            [
+                self._banner("These settings were changed elsewhere after this window opened."),
+                reload_button,
+            ],
+            stretch=(1, 0),
+            fit="minimum",
+        )
         self._external_banner.setVisible(False)
         layout.addWidget(self._external_banner)
 
@@ -368,7 +372,7 @@ class SettingsWindow:
         self._personality_buttons: dict[Personality, QRadioButton] = {}
         for personality, info in PERSONALITY_INFO.items():
             title = f"&{info.title}" + (f" {info.tag}" if info.tag else "")
-            button = QRadioButton(title)
+            button = WrapRadioButton(title)
             details = info.summary + (f" Warning: {info.warning}" if info.warning else "")
             self._tip(button, details)
             self._personality_group.addButton(button)
@@ -389,12 +393,13 @@ class SettingsWindow:
 
         body = self._section(layout, "Examples")
         kind_label = QLabel("Sho&w examples for:")
-        self._preview_kind = QComboBox()
+        kind_label.setWordWrap(True)
+        self._preview_kind = WrapComboBox()
         for kind, label in PREVIEW_KINDS:
             self._preview_kind.addItem(label, kind.value)
         kind_label.setBuddy(self._preview_kind)
         self._preview_kind.currentIndexChanged.connect(lambda _i: self._new_samples())
-        more = QPushButton("Show &more")
+        more = WrapPushButton("Show &more")
         self._tip(more, "Show other messages from the same personality.")
         more.clicked.connect(lambda _checked=False: self._new_samples())
         body.addWidget(Reflow([kind_label, self._preview_kind, more], stretch=(0, 1, 0)))
@@ -415,7 +420,8 @@ class SettingsWindow:
             )
         )
         category_label = QLabel("Ca&tegory:")
-        self._category = QComboBox()
+        category_label.setWordWrap(True)
+        self._category = WrapComboBox()
         for key, label in CUSTOM_CATEGORY_LABELS.items():
             self._category.addItem(label, key)
         category_label.setBuddy(self._category)
@@ -434,11 +440,11 @@ class SettingsWindow:
         editor.addWidget(self._custom_list, 1)
         side = QVBoxLayout()
         side.setSpacing(SPACING)
-        add = QPushButton("A&dd")
+        add = WrapPushButton("A&dd")
         add.clicked.connect(lambda _checked=False: self._add_custom())
-        edit = QPushButton("&Edit")
+        edit = WrapPushButton("&Edit")
         edit.clicked.connect(lambda _checked=False: self._edit_custom())
-        remove = QPushButton("Re&move")
+        remove = WrapPushButton("Re&move")
         remove.clicked.connect(lambda _checked=False: self._remove_custom())
         for push in (add, edit, remove):
             side.addWidget(push)
@@ -518,10 +524,8 @@ class SettingsWindow:
         )
         self._voice.toggled.connect(lambda on: self._set(voice_interventions=on))
         body.addWidget(self._voice)
-        volume_row = QHBoxLayout()
-        volume_row.setSpacing(SPACING)
-        volume_row.setContentsMargins(self._indent, 0, 0, 0)
         volume_label = QLabel("&Volume:")
+        volume_label.setWordWrap(True)
         self._volume_label = volume_label
         self._volume = QSlider(Qt.Orientation.Horizontal)
         self._volume.setRange(0, 100)
@@ -534,13 +538,19 @@ class SettingsWindow:
         )
         self._volume_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._volume.valueChanged.connect(self._on_volume)
-        volume_row.addWidget(volume_label)
-        volume_row.addWidget(self._volume, 1)
-        volume_row.addWidget(self._volume_value)
-        body.addLayout(volume_row)
+        # Side by side while it fits, else stacked (large text, narrow window).
+        volume_row = Reflow(
+            [volume_label, self._volume, self._volume_value],
+            stretch=(0, 1, 0),
+            fit="minimum",  # like the box layout it replaces
+            vertical="fill",
+        )
+        volume_row.setContentsMargins(self._indent, 0, 0, 0)
+        body.addWidget(volume_row)
         voice_label = QLabel("Voice &type:")
+        voice_label.setWordWrap(True)
         self._voice_type_label = voice_label
-        self._voice_type = QComboBox()
+        self._voice_type = WrapComboBox()
         for voice_type, label in VOICE_TYPE_LABELS.items():
             self._voice_type.addItem(label, voice_type.value)
         self._voice_type.setAccessibleName("Voice")
@@ -555,8 +565,8 @@ class SettingsWindow:
         self._tip(self._voice_type, voice_details(self._natural_status))
         self._tip(self._voice_note, voice_details(self._natural_status))
         body.addWidget(self._voice_note)
-        test_voice = QPushButton("Test &voice")
-        test_notice = QPushButton("Test &notification")
+        test_voice = WrapPushButton("Test &voice")
+        test_notice = WrapPushButton("Test &notification")
         tests_details = (
             "Uses your current, unsaved personality, voice and volume. Tests don't count as "
             "distractions and don't affect the cooldown."
@@ -587,12 +597,7 @@ class SettingsWindow:
         every = QLabel("ever&y")
         self._every_label = every
         every.setBuddy(self._interval)
-        interval = QWidget()
-        interval_row = QHBoxLayout(interval)
-        interval_row.setContentsMargins(0, 0, 0, 0)
-        interval_row.setSpacing(SPACING)
-        interval_row.addWidget(every)
-        interval_row.addWidget(self._interval)
+        interval = Reflow([every, self._interval], fit="minimum", vertical="fill")
         form.addRow(Reflow([self._reminders, interval]))
         self._escalation = WrapCheckBox("&Escalate after repeated distractions")
         self._tip(
@@ -625,12 +630,12 @@ class SettingsWindow:
                 indent=True,
             )
         )
-        self._open_report = QPushButton("&Open Focus Report")
+        self._open_report = WrapPushButton("&Open Focus Report")
         self._open_report.clicked.connect(lambda _checked=False: self._run_data("report"))
-        self._export = QPushButton("E&xport CSV…")
+        self._export = WrapPushButton("E&xport CSV…")
         self._tip(self._export, "Save every recorded session of this profile as a CSV file.")
         self._export.clicked.connect(lambda _checked=False: self._run_data("export"))
-        self._delete = QPushButton("De&lete focus data…")
+        self._delete = WrapPushButton("De&lete focus data…")
         self._tip(
             self._delete,
             "Deletes this profile's saved analytics from this computer, after asking.",
@@ -656,7 +661,7 @@ class SettingsWindow:
         self._learning.setAccessibleName("Learning progress")
         body.addWidget(self._learning)
         reset_row = QHBoxLayout()
-        self._reset_timings = QPushButton("Re&set learned timings…")
+        self._reset_timings = WrapPushButton("Re&set learned timings…")
         self._tip(
             self._reset_timings,
             "Forgets what was learned (in memory and on disk). Applies immediately.",
@@ -738,10 +743,8 @@ class SettingsWindow:
     def _privacy_tab(self) -> QWidget:
         page, layout = self._page()
         layout.addWidget(self._note("In short: Anki Bully runs entirely on your computer."))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(SPACING * 2)
-        grid.setVerticalSpacing(SPACING + 2)
-        for row, (title, text) in enumerate(PRIVACY_POINTS):
+        cells: list[QWidget] = []
+        for title, text in PRIVACY_POINTS:
             heading = QLabel(title)
             heading.setFont(self._heading_font)
             heading.setWordWrap(True)
@@ -749,11 +752,19 @@ class SettingsWindow:
             body.setWordWrap(True)
             body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             heading.setBuddy(body)
-            grid.addWidget(heading, row, 0, Qt.AlignmentFlag.AlignTop)
-            grid.addWidget(body, row, 1, Qt.AlignmentFlag.AlignTop)
-        grid.setColumnStretch(0, 2)
-        grid.setColumnStretch(1, 5)
-        layout.addLayout(grid)
+            cells += [heading, body]
+        # Two columns while both fit (wrapping), else each point above its explanation.
+        layout.addWidget(
+            Reflow(
+                cells,
+                columns=2,
+                stretch=(2, 5),
+                spacing=SPACING * 2,
+                vertical_spacing=SPACING + 2,
+                fit="minimum",
+                vertical="top",
+            )
+        )
         layout.addStretch(1)
         return page
 
@@ -1020,6 +1031,14 @@ class SettingsWindow:
 
     def _scroll(self, page: QWidget) -> QWidget:
         """A vertically scrolling tab with a "More below" button while content is clipped."""
+        # Form labels wrap too (QFormLayout makes them), so none is wider than its
+        # longest word with large text.
+        for form in page.findChildren(QFormLayout):
+            for row in range(form.rowCount()):
+                item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+                label = item.widget() if item is not None else None
+                if isinstance(label, QLabel):
+                    label.setWordWrap(True)
         container, more = scroll_with_more(
             page, self._note_font, "More settings below. Click or scroll to see them."
         )

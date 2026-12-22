@@ -590,19 +590,51 @@ window.
   (checked offscreen, and natively on macOS).
 - **Narrow windows and large text (`layout.py`):** fonts and styles differ
   by platform, so nothing assumes a fixed width.
-  - Long check-box labels are `WrapCheckBox`: a native check box until it's
-    narrower than its label, then it wraps the text and keeps the indicator
-    on the first line.
+  - The rule: no control in a page may need its whole text on one line.
+    A plain `QComboBox`, `QPushButton`, `QRadioButton` or `QCheckBox` is as
+    wide as its longest text, and a label that doesn't wrap is as wide as
+    its line. With large text any one of them made the page wider than the
+    window (four rounds of Windows CI failures). A test enforces the rule;
+    the only exception is the report's big tile values, which set the tile's
+    minimum, so the tiles reflow into fewer columns instead.
+  - Check boxes, radio buttons, combo boxes and push buttons are
+    `WrapCheckBox`, `WrapRadioButton`, `WrapComboBox` and `WrapPushButton`.
+    Each is the native control, drawn by the style, until it's narrower than
+    its text. Then it wraps the text (the indicator, arrow or button frame
+    stay native), so only its longest word must fit. The text itself is
+    never changed or shortened.
   - Rows of controls are `Reflow`: side by side when they fit, otherwise
-    stacked vertically.
-  - Form rows wrap a long label above its control (`WrapLongRows`), and the
-    tab bar scrolls if its tabs don't fit.
+    stacked vertically. `fit="natural"` (the default) stacks as soon as the
+    cells' natural widths don't fit; `fit="minimum"` keeps a row together
+    while their minimums fit (a slider or a wrapping label can shrink).
+    `vertical` aligns the cells (`"center"`, `"top"`, `"fill"`). A row's own
+    contents margins (an indent) count toward its width. Two-column lists
+    (privacy points, the report's breakdown) are `Reflow`s with `columns=2`.
+  - Headings, form labels (`WrapLongRows`, and wrapped label text) and
+    values wrap. The tab bar scrolls if its tabs don't fit.
+  - Around the pages, `FitChrome` stacks a window's button box vertically
+    when its buttons don't fit in a row, and raises the window's minimum
+    height to what wrapped banners and check boxes need at the current width
+    (capped by the screen). At ordinary sizes neither happens.
+  - Scrolling pages re-fit their height whenever their text rewraps
+    (`_ScrollArea.fit_page`): Qt only re-measures on a resize or a size-hint
+    change, so the bottom of a page could be cut off.
   - The Focus Report chooses its tile columns from the visible width and
     the tiles' real minimum.
+  - **Limits.** A single word can't wrap: on an 800 px wide screen, the
+    voice choice's word "(AI-generated)" plus the combo arrow and indent
+    stops fitting at about 3.9× Windows text (9× here). On a short screen
+    (800 px offscreen) at about 2.8× Windows text, the fixed parts (Enable
+    check box, both warning banners, stacked buttons) can need more height
+    than the screen has; the pages still scroll. Past these limits the
+    accessible routes are the system's zoom or magnifier, or a larger
+    screen; horizontal scrolling is deliberately not used.
   - Tests check geometry, not pixel sizes or column counts, which rightly
-    differ per platform: nothing extends past the visible width or is
-    squeezed below its minimum, in every offscreen Qt style, at normal and
-    1.6× text, and over repeated resizing. The native macOS style needs a
+    differ per platform: nothing extends past the visible width, is
+    squeezed below its minimum or is shorter than its wrapped text, in
+    every offscreen Qt style, at 1.0×–2.8× text and at the text widths
+    Windows CI produced (`qt_layout.WINDOWS_CI_TEXT`), at the minimum,
+    default and a wide width, and over repeated resizing. The native macOS style needs a
     real window (Qt 6.9 crashes painting tabs with it offscreen, with or
     without this add-on), so it's checked in a hidden real window instead;
     see DEVELOPMENT.md.
