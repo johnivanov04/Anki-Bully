@@ -30,6 +30,7 @@ from .messages import (
     CustomMessages,
     Personality,
 )
+from .voice import VoiceType
 
 MIN_INACTIVITY_THRESHOLD_SECONDS = 5.0
 MAX_INACTIVITY_THRESHOLD_SECONDS = 3600.0
@@ -63,6 +64,8 @@ class AddonConfig:
     """Experimental: OS notifications while Anki is in the background."""
     voice_interventions: bool = False
     voice_volume: float = 0.8
+    voice_type: VoiceType = VoiceType.SYSTEM
+    """Phase 5.2B: ``natural`` plays bundled recordings where installed (system voice otherwise)."""
     custom_messages: CustomMessages = field(default_factory=CustomMessages)
     # Phase 5: local data, both opt-in and independent of each other.
     analytics_enabled: bool = False
@@ -160,6 +163,7 @@ def parse_config(raw: Mapping[str, Any] | None) -> ConfigParseResult:
             raw, "voice_interventions", defaults.voice_interventions, warnings
         ),
         voice_volume=_parse_number(raw, "voice_volume", defaults.voice_volume, 0.0, 1.0, warnings),
+        voice_type=_parse_voice_type(raw, defaults.voice_type, warnings),
         custom_messages=_parse_custom_messages(raw, warnings),
         analytics_enabled=_parse_bool(
             raw, "analytics_enabled", defaults.analytics_enabled, warnings
@@ -217,6 +221,20 @@ def _parse_personality(
     choices = ", ".join(repr(p.value) for p in Personality)
     warnings.append(
         f"'personality' must be one of {choices}, got {_short_repr(value)}; using default."
+    )
+    return default
+
+
+def _parse_voice_type(raw: Mapping[str, Any], default: VoiceType, warnings: list[str]) -> VoiceType:
+    value = raw.get("voice_type", default)
+    if isinstance(value, str):
+        try:
+            return VoiceType(value.strip().lower())
+        except ValueError:
+            pass
+    choices = ", ".join(repr(v.value) for v in VoiceType)
+    warnings.append(
+        f"'voice_type' must be one of {choices}, got {_short_repr(value)}; using default."
     )
     return default
 
@@ -319,7 +337,7 @@ def config_to_raw(config: AddonConfig) -> dict[str, Any]:
         value = getattr(config, f.name)
         if isinstance(value, CustomMessages):
             value = {key: list(getattr(value, name)) for key, name in CUSTOM_MESSAGE_KEYS.items()}
-        elif isinstance(value, Personality):
+        elif isinstance(value, Personality | VoiceType):
             value = value.value
         elif isinstance(value, float) and value.is_integer():
             value = int(value)

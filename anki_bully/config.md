@@ -62,6 +62,11 @@ here are picked up by an open settings window.
   message aloud with your computer's built-in, offline text-to-speech. Skipped
   while card audio plays or another message is still being spoken.
 - `voice_volume` (number from 0 to 1, default `0.8`): speech volume.
+- `voice_type` (`"system"` or `"natural"`, default `"system"`): `"system"`
+  uses your computer's built-in voice for every message. `"natural"` plays
+  AI-generated recordings of the built-in messages where they're installed,
+  and uses the system voice for your own messages and anything without a
+  recording. Recordings are played locally; nothing is generated or downloaded.
 - `custom_messages`: your own messages, as lists of text (up to 50 per list,
   200 characters each): `"inactivity"` for inactivity, `"focus_loss"` for
   switching away, `"any"` for both. They're mixed into the chosen

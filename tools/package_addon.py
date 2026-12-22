@@ -17,7 +17,18 @@ Python modules, ``config.json``, ``config.md``, ``manifest.json`` and
   set-aside ``.corrupt`` copies, ``profile-key.salt`` and the profile folders;
 - exported CSV reports, caches (``__pycache__``, ``.pyc``), OS clutter, and
   anything outside the add-on folder (tests, tools, virtual environments);
-- symlinks, which are never followed.
+- symlinks, which are never followed;
+- natural-voice recordings (``voices/``) unless that voice passes the
+  release gate below.
+
+**Voice release gate.** A voice's recordings are packaged only if the voice
+is listed in :data:`APPROVED_VOICES` *and* its ``index.json`` says
+``"status": "approved"``, and then only its index and the clips the index
+lists, each checked against its SHA-256. :data:`APPROVED_VOICES` stays empty
+until written redistribution permission is on file (see ``docs/VOICE.md``),
+so today no recording can be packaged: private development recordings in a
+symlinked install are left out (with a notice), and ``--check`` rejects any
+archive containing audio or ``voices/`` entries of a voice that isn't approved.
 
 This matters most for a development checkout symlinked into Anki's add-ons
 folder: there, ``anki_bully/user_files`` holds the developer's real data.
@@ -54,21 +65,79 @@ FILE_MODE = 0o100644 << 16
 """A regular file, rw-r--r--."""
 MAX_PACKAGE_BYTES = 5 * 1024 * 1024
 """Far above the real size (~0.1 MB); a bigger archive means something unintended got in."""
+VOICES_DIR = "voices"
+APPROVED_VOICES: frozenset[str] = frozenset()
+"""Voice folders whose recordings may be redistributed. Empty: permission for the
+natural voice (Chatterbox Turbo's built-in voice) is pending. Add a folder name only
+with written permission on file; see docs/VOICE.md. A test pins this."""
+AUDIO_SUFFIXES = {".ogg", ".opus", ".oga", ".mp3", ".wav", ".flac", ".m4a", ".aac", ".aiff"}
+VOICE_CLIP_SUFFIXES = {".ogg", ".mp3", ".wav"}
 
 
 class PackageError(Exception):
     pass
 
 
+def approved_voice_files(addon: Path, voice: str) -> list[Path] | None:
+    """The files of ``voices/<voice>`` to package, or ``None`` if it may not be packaged.
+
+    Both keys are needed: the voice is in :data:`APPROVED_VOICES` and its index says
+    ``approved``. Raises :class:`PackageError` if an approved voice's index lists a clip
+    that's missing, a symlink, or doesn't match its checksum.
+    """
+    if voice not in APPROVED_VOICES:
+        return None
+    folder = addon / VOICES_DIR / voice
+    index_path = folder / "index.json"
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(index, dict) or index.get("status") != "approved":
+        return None
+    files = [Path(VOICES_DIR, voice, "index.json")]
+    for entry in index.get("clips", []):
+        name = str(entry.get("file", "")) if isinstance(entry, dict) else ""
+        clip = folder / name
+        if (
+            Path(name).name != name
+            or Path(name).suffix not in VOICE_CLIP_SUFFIXES
+            or clip.is_symlink()
+            or not clip.is_file()
+            or hashlib.sha256(clip.read_bytes()).hexdigest() != entry.get("sha256")
+        ):
+            raise PackageError(f"voices/{voice}: clip {name!r} is missing or doesn't match")
+        files.append(Path(VOICES_DIR, voice, name))
+    return files
+
+
+def left_out_voices(addon: Path = ADDON) -> list[str]:
+    """Voice folders present but not approved for packaging (private recordings)."""
+    folder = addon / VOICES_DIR
+    if not folder.is_dir():
+        return []
+    return sorted(
+        p.name
+        for p in folder.iterdir()
+        if p.is_dir() and approved_voice_files(addon, p.name) is None
+    )
+
+
 def package_files(addon: Path = ADDON) -> list[Path]:
     """Paths (relative to ``addon``) that belong in a release package, sorted."""
     chosen: list[Path] = []
+    voices = addon / VOICES_DIR
+    if voices.is_dir() and not voices.is_symlink():
+        for voice in sorted(p.name for p in voices.iterdir() if p.is_dir() and not p.is_symlink()):
+            chosen.extend(approved_voice_files(addon, voice) or [])
     for path in sorted(addon.rglob("*")):
         relative = path.relative_to(addon)
         if path.is_symlink() or not path.is_file():
             continue
         if EXCLUDED_PARTS & set(relative.parts):
             continue
+        if relative.parts[0] == VOICES_DIR or relative.suffix.lower() in AUDIO_SUFFIXES:
+            continue  # recordings only through the voice release gate (above)
         if relative.parts[0] == "user_files":
             if len(relative.parts) == 2 and relative.name in ALLOWED_USER_FILES:
                 chosen.append(relative)
@@ -186,10 +255,20 @@ def check_archive(path: Path) -> str:
                 problems.append(f"local data {name!r}")
             if pure.name == "meta.json":
                 problems.append("meta.json (personal settings) is included")
+            voice_entry = len(pure.parts) == 3 and pure.parts[0] == VOICES_DIR
+            if voice_entry and pure.parts[1] not in APPROVED_VOICES:
+                problems.append(f"unapproved voice recording {name!r}")
+            elif pure.suffix.lower() in AUDIO_SUFFIXES and not voice_entry:
+                problems.append(f"audio file outside an approved voice {name!r}")
             allowed = (
                 name in ALLOWED_TOP_LEVEL
                 or name == "user_files/README.txt"
                 or pure.suffix in ALLOWED_SUFFIXES
+                or (
+                    voice_entry
+                    and pure.parts[1] in APPROVED_VOICES
+                    and (pure.name == "index.json" or pure.suffix in VOICE_CLIP_SUFFIXES)
+                )
             )
             if not allowed:
                 problems.append(f"unexpected file {name!r}")
@@ -224,6 +303,11 @@ def main(argv: list[str] | None = None) -> int:
         version = check_source()
         target = args.output or REPO / "dist" / f"{PACKAGE_NAME}-{version}.ankiaddon"
         files = build(target)
+        for voice in left_out_voices():
+            print(
+                f"Left out voices/{voice}: not approved for redistribution (see docs/VOICE.md).",
+                file=sys.stderr,
+            )
     except PackageError as exc:
         print(f"Package check failed: {exc}", file=sys.stderr)
         return 1

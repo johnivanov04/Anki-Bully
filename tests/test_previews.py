@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 import pytest
 
+from anki_bully.core.messages import SpokenPart
+from anki_bully.core.voice import NaturalVoiceStatus, VoiceType
 from anki_bully.integration.delivery import (
     SPEECH_STUCK_GRACE_SECONDS,
     QtSpeaker,
     estimate_speech_seconds,
 )
 from anki_bully.integration.previews import PREVIEW_TAG, PreviewService
-from tests.fakes import FakeAnki, FakeClock, FakeSpeechState, FakeTextToSpeech
+from tests.fakes import (
+    FakeAnki,
+    FakeClock,
+    FakeSpeechState,
+    FakeTextToSpeech,
+    make_channel,
+)
 
 SECRET = "My secret preview line about chemistry."
 
@@ -23,18 +32,39 @@ class FakePreviewSpeaker:
         self.accept = True
         self.unavailable_reason: str | None = None
         self.calls: list[tuple[str, float | None, str]] = []
+        self.voice_types: list[VoiceType | None] = []
+        self.spoken_parts: list[tuple[SpokenPart, ...]] = []
         self.stops: list[str | None] = []
         self.fail: Exception | None = None
+        self.natural = NaturalVoiceStatus(False, reason="the natural voice isn't installed")
+        self.recorded: set[str] = set()
+        """Texts of main messages that 'have a recording'."""
 
     def is_speaking(self) -> bool:
         return self.speaking
 
-    def speak(self, text: str, *, volume: float | None = None, tag: str = "intervention") -> bool:
+    def natural_status(self) -> NaturalVoiceStatus:
+        return self.natural
+
+    def has_recording(self, parts: Sequence[SpokenPart]) -> bool:
+        return bool(parts) and parts[0].text in self.recorded
+
+    def speak(
+        self,
+        text: str,
+        *,
+        parts: Sequence[SpokenPart] = (),
+        volume: float | None = None,
+        tag: str = "intervention",
+        voice_type: VoiceType | None = None,
+    ) -> bool:
         if self.fail is not None:
             raise self.fail
         if not self.accept:
             return False
         self.calls.append((text, volume, tag))
+        self.voice_types.append(voice_type)
+        self.spoken_parts.append(tuple(parts))
         self.speaking = True
         return True
 
@@ -267,7 +297,7 @@ def test_tagged_stop_leaves_other_speech_alone(monkeypatch: pytest.MonkeyPatch) 
 def test_preview_and_live_speech_never_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
     speaker, _clock = make_speaker(monkeypatch)
     service = PreviewService(
-        speaker=speaker,
+        speaker=make_channel(speaker),
         notifier=None,
         show_notice=lambda _t: None,
         audio_playing=lambda: False,

@@ -19,7 +19,7 @@ incident it was for and whether a channel confirmed it, never its text.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -32,6 +32,7 @@ from ..core.interventions import (
     InterventionOutcome,
     plan_delivery,
 )
+from ..core.messages import SpokenPart
 
 NOTIFICATION_TITLE = "Anki Bully"
 IN_APP_DURATION_MS = 7000
@@ -46,8 +47,10 @@ class Speaker(Protocol):
 
     def is_speaking(self) -> bool: ...
 
-    def speak(self, text: str) -> bool:
-        """Start speaking without blocking. ``False`` if speech is unavailable."""
+    def speak(self, text: str, *, parts: Sequence[SpokenPart] = ()) -> bool:
+        """Start speaking without blocking. ``False`` if speech is unavailable.
+
+        ``parts`` lets the voice channel use recordings of built-in lines."""
 
     def stop(self) -> None: ...
 
@@ -230,7 +233,7 @@ class InterventionDispatcher:
         if defer:
             channels.append("held until Anki is active")
         if plan.speak:
-            spoken = self._speak(text)
+            spoken = self._speak(text, intervention.parts)
             channels.append(spoken)
             confirmed = confirmed or spoken == "voice"
         elif settings.voice and card_audio:
@@ -274,15 +277,18 @@ class InterventionDispatcher:
         if self._on_delivery is not None:
             self._safely("Delivery report", self._on_delivery, report)
 
-    def _speak(self, text: str) -> str:
+    def _speak(self, text: str, parts: Sequence[SpokenPart]) -> str:
         speaker = self._speaker
         if speaker is None:
             return "voice unavailable"
         if self._safely("Speech state check", speaker.is_speaking):
             return "voice skipped (already speaking)"
-        if self._safely("Speech", speaker.speak, text):
-            return "voice"
-        return "voice unavailable"
+        try:
+            started = speaker.speak(text, parts=parts)
+        except Exception as exc:
+            self._logger.warning("Speech failed (%s).", type(exc).__name__)
+            return "voice unavailable"
+        return "voice" if started else "voice unavailable"
 
     def _safely[*Ts](self, what: str, fn: Callable[[*Ts], object], *args: *Ts) -> bool:
         """Run a delivery step; ``True`` if it returned a truthy value or ``None``.

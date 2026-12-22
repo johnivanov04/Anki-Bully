@@ -42,7 +42,7 @@ from enum import StrEnum
 
 from .common import Clock
 from .distraction import DistractionKind, DistractionState
-from .messages import MAX_ESCALATION_LEVEL, MessagePicker, Personality
+from .messages import MAX_ESCALATION_LEVEL, MessagePicker, Personality, SpokenPart
 
 DEFAULT_COOLDOWN_SECONDS = 30.0
 DEFAULT_REMINDER_INTERVAL_SECONDS = 30.0
@@ -144,6 +144,8 @@ class Intervention:
     """The first intervention was held back by the cooldown and delivered when it ended."""
     session_interventions: int = 1
     """Interventions delivered this review session, including this one."""
+    parts: tuple[SpokenPart, ...] = ()
+    """``text`` in spoken pieces, so the voice channel can use recordings."""
 
 
 @dataclass(frozen=True)
@@ -306,6 +308,7 @@ class InterventionEngine:
                 reminder=m.incident_interventions - 1,
                 after_cooldown=after_cooldown,
                 session_interventions=m.session_interventions,
+                parts=message.parts,
             ),
             resolved_unaddressed=resolved,
         )

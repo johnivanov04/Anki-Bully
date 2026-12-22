@@ -41,6 +41,38 @@ from .messages import (
     MessagePicker,
     Personality,
 )
+from .voice import NaturalVoiceStatus, VoiceType
+
+NATURAL_VOICE_DETAILS = (
+    "The natural voice is AI-generated: recordings of the built-in messages, made in advance "
+    "with Chatterbox Turbo, a text-to-speech model by Resemble AI, and played locally from "
+    "the add-on's folder. Nothing is generated or downloaded while you study. Your own "
+    "messages, lines without a recording and escalation counts above 9 use the system voice."
+)
+PRIVATE_VOICE_NOTE = (
+    " The installed recordings are private development recordings: they aren't part of any release."
+)
+
+
+def voice_note(voice_type: VoiceType, status: NaturalVoiceStatus) -> str:
+    """One line under the voice choice: what will be heard, and any fallback."""
+    if voice_type is VoiceType.SYSTEM:
+        return "Your computer's built-in voice reads every message."
+    if not status.available:
+        return f"Natural voice unavailable: {status.reason}. The system voice is used instead."
+    if status.recorded >= status.total:
+        return "AI-generated voice. Your own messages use the system voice."
+    return (
+        f"AI-generated voice; {status.recorded} of {status.total} messages are recorded. "
+        "The rest, and your own messages, use the system voice."
+    )
+
+
+def voice_details(status: NaturalVoiceStatus) -> str:
+    """Tooltip for the voice choice."""
+    private = status.available and status.status == "private-prototype"
+    return NATURAL_VOICE_DETAILS + (PRIVATE_VOICE_NOTE if private else "")
+
 
 CUSTOM_CATEGORY_LABELS: Mapping[str, str] = {
     "any": "Any distraction",
@@ -94,7 +126,8 @@ PRIVACY_POINTS: Sequence[tuple[str, str]] = (
     (
         "No network",
         "No network requests and no cloud services. Speech uses your computer's "
-        "built-in voices. (Anki's own sync is separate.)",
+        "built-in voices, or recordings that come with the add-on and play locally; "
+        "nothing is generated or downloaded. (Anki's own sync is separate.)",
     ),
     (
         "In memory by default",
@@ -165,6 +198,8 @@ class SettingsSession:
                 changes[name] = float(value)
             elif name == "personality":
                 changes[name] = Personality(value)
+            elif name == "voice_type":
+                changes[name] = VoiceType(value)
             elif not isinstance(value, bool):
                 raise ValueError(f"{name} must be true or false")
         self._draft = replace(self._draft, **changes)

@@ -45,8 +45,8 @@ CI (`.github/workflows/ci.yml`) has four jobs:
 | `package` | Builds the `.ankiaddon`, validates it, checks a second build is byte-identical, uploads it as an artifact |
 | `install-lifecycle` | `tools/headless/run_install.py` on macOS with Anki 26.9.4 |
 
-The Qt tests (`tests/test_settings_dialog_qt.py`, `tests/test_report_qt.py`)
-skip in the plain dev environment. To run them, install a supported Anki
+The Qt tests (`tests/test_settings_dialog_qt.py`, `tests/test_report_qt.py`,
+`tests/test_voice_qt.py`) skip in the plain dev environment. To run them, install a supported Anki
 release with the Qt it bundles (the same constraint files CI uses):
 
 ```bash
@@ -115,6 +115,22 @@ PNG renders) covers local data. It does the following, all with the add-on
 
 A fresh base can show a first-run dialog. The driver closes it, because
 while any Anki window is in front, Anki Bully rightly pauses detection.
+
+`tools/headless/run_voice.py` (same arguments) covers the natural voice
+(Phase 5.2B) with **synthetic tones only**: the add-on is copied with the
+packaging allowlist (so private recordings are never copied) and a test
+voice of generated tones, one damaged file and one unsupported codec is
+written into the copy. It checks real Qt Multimedia playback to the end of a
+clip, the card-audio hook, checksum and codec fallbacks, the Settings voice
+choice, release before an update, and teardown on removal. Volume is 0.
+
+### Natural voice recordings (private, Phase 5.2B)
+
+`python tools/voices/install_private_voice.py` copies the voice-lab
+prototype clips into `anki_bully/voices/natural` (ignored by Git, never
+packaged); `--remove` takes them out again. See [VOICE.md](VOICE.md). The
+test suite doesn't use them: tests build their own synthetic voices in
+temporary folders.
 
 ### Tests and your own data
 
@@ -399,6 +415,30 @@ is stored; the rest need them on (Settings → Your data, then Save).
 | 91 | Sync with AnkiWeb, and look at the folder names | Nothing from `user_files` is synced (check on a second device). No folder or file name contains your profile name. |
 | 92 | Update the add-on (install the same version again from a `.ankiaddon`) | Your focus data and learned timings are still there. |
 | 93 | Remove the add-on | Its folder, including `user_files`, moves to the Trash. |
+
+### Phase 5.2B: natural voice
+
+Install the private recordings first (`python tools/voices/install_private_voice.py`),
+with the add-on folder symlinked into Anki, and restart Anki. Turn on
+**Read messages aloud** (Settings → Alerts). Rows 103–104 need a Windows or
+Linux machine.
+
+| # | Do this | Expect |
+|---|---|---|
+| 94 | Upgrade check: before choosing anything, open Settings → Alerts | **Voice type** shows **System voice**; voice alerts are as you left them (off for a new install). |
+| 95 | Choose **Natural voice (AI-generated)** | The line below says "AI-generated voice; 14 of 228 messages are recorded…". The tooltip names Chatterbox Turbo and says these are private development recordings. With VoiceOver, the choice is read with the same description. |
+| 96 | Friendly, kind **Inactivity**, **Test voice** at 80% | A natural recording plays (the status says "Playing the natural voice at 80% volume."). Lower the volume and test again: quieter. |
+| 97 | Personality **Custom** with one message of your own, **Test voice** | The system voice reads your message, and the status explains why. |
+| 98 | Save with Natural voice; review until an inactivity message for a recorded line appears (Friendly lines 1–3 of the prototype; keep reviewing, it's random) | The notice shows, and the natural voice says the same words. Unrecorded lines use the system voice. The two never overlap. |
+| 99 | With escalation on, get a second distraction in a session | The main line plays (recorded or system), then the escalation line, which mentions "2". Nothing is cut off. |
+| 100 | During a natural-voice message, flip to a card with audio (or press R to replay card audio) | Anki Bully stops at once; the card audio plays normally and isn't cut or skipped. |
+| 101 | During a natural-voice message: start a break; then, separately, save a setting; leave review; switch profile | The voice stops each time; nothing plays afterwards. |
+| 102 | Rename one `.ogg` in `anki_bully/voices/natural`, then trigger that line (or **Test voice** until it comes up) | The system voice reads it; the log says a recording is missing or failed its integrity check. Restore the file and restart Anki. |
+| 103 | Windows: repeat 95, 96, 98 and 100 | Recordings play; card audio still wins. Note whether the first playback has a delay. |
+| 104 | Linux (PulseAudio or PipeWire): repeat 95, 96, 98 and 100; then on a system without `libpulse` | Recordings play. Without `libpulse`, the line says "Natural voice unavailable: Qt Multimedia isn't available in this Anki" and the system voice is used. |
+
+Remove the private recordings when you're done if you'll build a package
+from this folder (`--remove`); the build leaves them out anyway and says so.
 
 Also check that no line contains card text, deck names, card IDs, message
 text or the names of other applications.

@@ -388,11 +388,22 @@ class _Line(NamedTuple):
     custom: bool
 
 
+class SpokenPart(NamedTuple):
+    """One piece of a composed message, as the voice channel sees it."""
+
+    text: str
+    tone: Personality | None
+    """The built-in personality whose line this is; ``None`` for the user's own text,
+    which is never pre-recorded (see :mod:`.voice`)."""
+
+
 @dataclass(frozen=True)
 class ComposedMessage:
     text: str
     custom: bool
     """The main message is one of the user's own (never log ``text`` then)."""
+    parts: tuple[SpokenPart, ...] = ()
+    """``text`` split into the main message and any escalation line, in order."""
 
 
 class MessagePicker:
@@ -422,16 +433,19 @@ class MessagePicker:
         number of distraction incidents so far in the session.
         """
         base = self._draw(("base", kind), lambda: self._pool(kind))
+        tone = self._builtin_personality()
         text = base.text
+        parts = [SpokenPart(base.text, None if base.custom else tone)]
         level = min(escalation_level, MAX_ESCALATION_LEVEL)
         if level >= 2:
-            tone = self._builtin_personality()
             line = self._draw(
                 ("escalation", level),
                 lambda: [_Line(t, False) for t in ESCALATION_LINES[tone][level]],
             )
-            text = f"{text} {line.text.format(count=count)}"
-        return ComposedMessage(text, base.custom)
+            escalation = line.text.format(count=count)
+            text = f"{text} {escalation}"
+            parts.append(SpokenPart(escalation, tone))
+        return ComposedMessage(text, base.custom, tuple(parts))
 
     def compose_reminder(self, kind: DistractionKind) -> ComposedMessage:
         """A message for a distraction that is still going after an intervention.
@@ -440,7 +454,8 @@ class MessagePicker:
         built-in personalities use their reminder lines.
         """
         line = self._draw(("reminder", kind), lambda: self._reminder_pool(kind))
-        return ComposedMessage(line.text, line.custom)
+        tone = None if line.custom else self._builtin_personality()
+        return ComposedMessage(line.text, line.custom, (SpokenPart(line.text, tone),))
 
     def _reminder_pool(self, kind: DistractionKind) -> list[_Line]:
         if self._personality is Personality.CUSTOM:

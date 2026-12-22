@@ -103,6 +103,7 @@ def test_loads_every_option_into_widgets(app: Any, store: Store) -> None:
         assert win._system.isChecked()
         assert win._voice.isChecked()
         assert win._volume.value() == 35
+        assert win._voice_type.currentData() == "natural"
         assert win._custom_list.count() == 1  # "Any" category first
     finally:
         win.close()
@@ -954,3 +955,74 @@ def test_repeated_construction_and_destruction(app: Any, store: Store) -> None:
         qt_layout.settle(app)
     assert all(qt_layout.stale_wrappers(win) == [] for win in kept)
     gc.collect()
+
+
+# -- Natural voice (Phase 5.2B) --------------------------------------------------------------------
+
+
+def test_voice_choice_defaults_to_the_system_voice_and_saves(
+    window: SettingsWindow, store: Store
+) -> None:
+    combo = window._voice_type
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "Natural voice (AI-generated)",
+        "System voice",
+    ]
+    assert combo.currentData() == "system"
+    assert window._voice_note.text() == "Your computer's built-in voice reads every message."
+    combo.setCurrentIndex(combo.findData("natural"))
+    assert window.session.draft.voice_type.value == "natural"
+    assert window._voice_note.text().startswith("Natural voice unavailable: ")
+    assert "system voice is used" in window._voice_note.text()
+    assert window.save()
+    assert store.saved[-1]["voice_type"] == "natural"
+
+
+def test_voice_note_explains_coverage_and_discloses_ai(app: Any, store: Store) -> None:
+    from anki_bully.core.voice import NaturalVoiceStatus
+
+    store.raw = {**(store.raw or {}), "voice_type": "natural", "voice_interventions": True}
+    store.speaker.natural = NaturalVoiceStatus(
+        True, voice="V", status="private-prototype", recorded=14, total=228
+    )
+    win = SettingsWindow(None, _hooks(store))
+    try:
+        note = win._voice_note.text()
+        assert note.startswith("AI-generated voice; 14 of 228 messages are recorded.")
+        assert "your own messages, use the system voice" in note
+        tip = win._voice_type.toolTip()
+        assert "AI-generated" in tip
+        assert "Chatterbox Turbo" in tip
+        assert "private development recordings" in tip
+        assert win._voice_type.accessibleDescription() == tip
+    finally:
+        win.close()
+
+
+def test_voice_controls_follow_the_voice_switch(window: SettingsWindow) -> None:
+    window._voice.setChecked(False)
+    for widget in (window._voice_type, window._voice_type_label, window._voice_note):
+        assert not widget.isEnabled()
+    window._voice.setChecked(True)
+    for widget in (window._voice_type, window._voice_type_label, window._voice_note):
+        assert widget.isEnabled()
+    assert window._voice_type_label.buddy() is window._voice_type
+
+
+def test_natural_preview_offers_every_message_of_the_kind(
+    window: SettingsWindow, store: Store
+) -> None:
+    window._voice_type.setCurrentIndex(window._voice_type.findData("natural"))
+    store.speaker.natural = store.speaker.natural.__class__(
+        True, recorded=1, total=228, status="approved"
+    )
+    from anki_bully.core.messages import MESSAGES
+
+    kind = window._preview_kind_value()
+    only = MESSAGES[window.session.draft.personality][kind][11]
+    store.speaker.recorded = {only}
+    window._test_voice()
+    assert store.speaker.voice_types[-1] is not None
+    assert store.speaker.voice_types[-1].value == "natural"
+    assert store.speaker.calls[-1][0] == only, "the recorded one was chosen"
+    assert window._status.text() == "Playing the natural voice at 80% volume."

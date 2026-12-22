@@ -77,6 +77,11 @@ when the `aqt` package is installed for type hints.
 - `delivery.py`: the only Qt code for interventions. It contains the Anki
   tooltip, `TrayNotifier` (`QSystemTrayIcon`) and `QtSpeaker`
   (`QTextToSpeech`).
+- `voice.py` (Phase 5.2B): the `VoiceChannel`, the one voice channel that
+  every spoken message goes through. It plays bundled natural-voice
+  recordings with `QtClipPlayer` (Qt Multimedia, imported lazily, playback
+  classes only) and falls back to `QtSpeaker` for everything else. See
+  [VOICE.md](VOICE.md).
 - `menu.py`: **Tools → Anki Bully**. It holds Settings…, an Enabled toggle,
   a break-status line, the three break lengths and "End break now". It is
   installed once per `setup()` and stays while the add-on is disabled, so the
@@ -91,8 +96,9 @@ when the `aqt` package is installed for type hints.
 - `report_window.py` (Phase 5): the native Focus Report. `layout.py` holds
   the layout helpers it shares with the settings window, and
   `data_actions.py` the export/delete/reset confirmations both use.
-- `addon.py` also owns the shared `QtSpeaker` and `TrayNotifier` (one
-  speech engine and one tray icon, used by live interventions and previews),
+- `addon.py` also owns the shared `VoiceChannel` (wrapping the one
+  `QtSpeaker` and, once needed, the one media player) and `TrayNotifier` (one
+  voice channel and one tray icon, used by live interventions and previews),
   the single settings window and Focus Report, the per-profile
   `TimingHistory` and `BreakTimer`, and the open profile's `ProfileData`.
   The history and break survive sessions and config changes and are cleared
@@ -116,6 +122,7 @@ when the `aqt` package is installed for type hints.
 | `addon_manager_will_install_addon` | `(manager, module)` (v0.3.0, in `addon.py`) | For this add-on only: closes the database files and holds new saves, so Anki can move `user_files` aside and replace the folder (Windows refuses while files are open). Anki documents this hook for exactly that |
 | `addon_manager_did_install_addon` | `(manager, module)` (v0.3.0, in `addon.py`) | Releases the held saves (they also go ahead by themselves after 60 s) |
 | `addons_dialog_will_delete_addons` | `(dialog, ids)` (v0.3.0, in `addon.py`) | If this add-on is being removed: `teardown()` at once (the session is saved, hooks, timers and menu removed), so nothing can write into the folder after it's gone |
+| `av_player_did_begin_playing` | `(player, tag)` (Phase 5.2B, in `addon.py`) | Card audio started: stop Anki Bully's own voice (recording or system speech) at once. Observe only: Anki's player and queue are never touched |
 | Qt `QGuiApplication.applicationStateChanged` | `(state)` | Anki became the active app, or stopped being it: focus-loss detection |
 | Qt `QAction.triggered` (Tools → Anki Bully items) | `(checked)` | Start a 1/5/10-minute break, or end it |
 | Qt `QMenu.aboutToShow` (Tools → Anki Bully) | `()` | Refresh "End break now (m:ss left)" and its enabled state |
@@ -991,6 +998,7 @@ live in `core/` so it can be tested without Anki.
 | Focus detection | `applicationState()`; checked by hand | Same Qt API; automated only | Same API; X11 expected to work; **Wayland unverified** | Only asks whether Anki is active |
 | In-app notice | Anki's tooltip; checked by hand | Same; automated only | Same; automated only | Never takes focus |
 | OS notifications | `QSystemTrayIcon` (Qt uses the deprecated NSUserNotificationCenter); checked by hand | Tray balloon or toast; unverified | Needs a tray (SNI/XEmbed); stock GNOME has none, so it falls back to the in-Anki notice; unverified | `available()` checked first; failures logged, never raised; body escaped on Linux, where servers render markup |
+| Natural voice (Phase 5.2B, private) | Qt Multimedia (FFmpeg backend bundled with Anki); playback checked headless with synthetic tones, and by hand with the private recordings | Same backend; automated (offscreen) only | Same backend; needs `libpulse.so.0`, without which Qt Multimedia doesn't load and the system voice is used; automated only | Lazy import; unavailable → system voice with a reason; two failed clips in a row → recordings off for the session |
 | Speech | darwin (AVSpeechSynthesizer); checked by hand | SAPI/WinRT; unverified | speech-dispatcher, which must be installed; unverified | An engine that fails to load or reports `Error` turns voice off with a reason; overlap prevented by the busy guard and an explicit `stop()` |
 | Paths | `pathlib` throughout | Same; read-only URIs use `Path.as_uri()` (drive letters fine; UNC shares untested) | Same | |
 | SQLite | One worker thread per profile; short transactions; 2 s busy timeout | Open files block deletion and renames: connections are closed before deleting, setting aside, add-on updates and removal | Same as macOS | |
@@ -1001,3 +1009,21 @@ live in `core/` so it can be tested without Anki.
 "Checked by hand" means a person confirmed it on that platform. Everything
 else is covered by automated, offscreen tests, which can't confirm sound,
 notifications or native rendering.
+
+## Known limitations (Phase 5.2B)
+
+- **Recordings aren't distributable yet.** Only private prototype
+  recordings exist (14 of 228 lines); the package never contains them until
+  the voice is approved (see [VOICE.md](VOICE.md)).
+- **Escalation counts above 9** and custom messages always use the system
+  voice, so one message can switch from the natural voice to the system
+  voice part-way.
+- **Card audio always wins.** No message is spoken while card audio plays
+  (unchanged since Phase 3), and Anki Bully's voice stops as soon as card
+  audio starts (`av_player_did_begin_playing`). The rest of that message
+  isn't spoken later.
+- **Completion** comes from Qt's end-of-media status, with a deadline of the
+  clip's length plus 3 s in case Qt never reports it.
+- **First playback** creates the media player (about 70–90 ms on macOS,
+  once per run); it is created in advance when the natural voice is chosen.
+- **Windows and Linux** playback hasn't been heard by a person.

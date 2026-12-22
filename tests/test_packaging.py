@@ -8,6 +8,8 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import anki_bully
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,6 +130,9 @@ def test_local_data_is_ignored_by_git() -> None:
         "elsewhere/analytics.sqlite3-shm",
         "anki-bully-focus.csv",
         "anki_bully.ankiaddon",
+        "anki_bully/voices/natural/index.json",
+        "anki_bully/voices/natural/0123456789abcdef0123.ogg",
+        "voice-lab/out/opus/turbo/F1-performed.ogg",
     ]
     # NUL-separated bytes (-z): a text-mode pipe on Windows turns "\n" into "\r\n",
     # and git would then check paths ending in "\r" (seen on Windows CI).
@@ -307,3 +312,85 @@ def test_a_clean_checkout_packages_the_same_files(tmp_path: Path) -> None:
     target = tmp_path / "clean.ankiaddon"
     build(target, tmp_path / "clean" / "anki_bully", tmp_path / "clean" / "pyproject.toml")
     assert check_archive(target)
+
+
+# -- Natural-voice release gate (Phase 5.2B) -----------------------------------------------------
+
+
+def test_no_voice_is_approved_for_redistribution_yet() -> None:
+    """Permission for the natural voice is pending. Change this only together with
+    APPROVED_VOICES, with written permission on file (docs/VOICE.md)."""
+    from tools.package_addon import APPROVED_VOICES
+
+    assert frozenset() == APPROVED_VOICES
+
+
+def _with_voice(tmp_path: Path, status: str) -> Path:
+    from anki_bully.core.distraction import DistractionKind
+    from anki_bully.core.messages import MESSAGES, Personality
+    from tests.voice_fixtures import install_voice
+
+    addon = _fake_addon(tmp_path)
+    line = MESSAGES[Personality.FRIENDLY][DistractionKind.INACTIVITY][0]
+    install_voice(addon / "voices" / "natural", [(Personality.FRIENDLY, line)], status=status)
+    (addon / "stray.mp3").write_bytes(b"ID3")
+    return addon
+
+
+@pytest.mark.parametrize("status", ["private-prototype", "approved"])
+def test_unapproved_recordings_are_never_packaged(tmp_path: Path, status: str) -> None:
+    """Private development recordings in a (symlinked) dev install are left out, even if
+    their index claims approval: the voice also has to be in APPROVED_VOICES."""
+    import zipfile
+
+    from tools.package_addon import build, left_out_voices, package_files
+
+    addon = _with_voice(tmp_path, status)
+    names = {p.as_posix() for p in package_files(addon)}
+    assert not [n for n in names if n.startswith("voices/") or n.endswith((".wav", ".mp3"))]
+    assert left_out_voices(addon) == ["natural"]
+    target = tmp_path / "out.ankiaddon"
+    build(target, addon, None)
+    with zipfile.ZipFile(target) as archive:
+        assert not [n for n in archive.namelist() if "voices" in n or n.endswith(".wav")]
+
+
+def test_an_approved_voice_needs_both_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import zipfile
+
+    from tools import package_addon
+
+    monkeypatch.setattr(package_addon, "APPROVED_VOICES", frozenset({"natural"}))
+    private = _with_voice(tmp_path / "a", "private-prototype")
+    assert package_addon.left_out_voices(private) == ["natural"], "index must say approved"
+    approved = _with_voice(tmp_path / "b", "approved")
+    names = {p.as_posix() for p in package_addon.package_files(approved)}
+    voice = {n for n in names if n.startswith("voices/")}
+    assert len(voice) == 2
+    assert "voices/natural/index.json" in voice
+    assert "stray.mp3" not in names, "audio outside a voice folder never ships"
+    target = tmp_path / "out.ankiaddon"
+    package_addon.build(target, approved, None)
+    with zipfile.ZipFile(target) as archive:
+        assert {n for n in archive.namelist() if n.startswith("voices/")} == voice
+    clip = next(p for p in (approved / "voices" / "natural").iterdir() if p.suffix == ".wav")
+    clip.write_bytes(clip.read_bytes() + b"tampered")
+    with pytest.raises(package_addon.PackageError, match="doesn't match"):
+        package_addon.package_files(approved)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "voices/natural/0123456789abcdef0123.ogg",
+        "voices/natural/index.json",
+        "sounds/x.mp3",
+        "a.wav",
+    ],
+)
+def test_check_rejects_unapproved_audio_in_an_archive(tmp_path: Path, name: str) -> None:
+    from tools.package_addon import PackageError, check_archive
+
+    archive = _zip(tmp_path / "x.ankiaddon", {**GOOD_ENTRIES, name: b"OggS"})
+    with pytest.raises(PackageError, match=r"voice|audio|unexpected"):
+        check_archive(archive)

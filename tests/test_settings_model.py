@@ -35,6 +35,7 @@ from anki_bully.core.settings import (
     SettingsError,
     SettingsSession,
 )
+from anki_bully.core.voice import VoiceType
 
 PACKAGE = Path(__file__).resolve().parents[1] / "anki_bully"
 DIALOG_SOURCE = PACKAGE / "integration" / "settings_dialog.py"
@@ -56,6 +57,7 @@ EVERY_OPTION: dict[str, Any] = {
     "system_notifications": True,
     "voice_interventions": True,
     "voice_volume": 0.35,
+    "voice_type": "natural",
     "custom_messages": {"inactivity": ["Idle!"], "focus_loss": ["Back!"], "any": ["Focus."]},
     "analytics_enabled": True,
     "persist_adaptive_history": True,
@@ -107,6 +109,8 @@ def test_tracking_fields_decide_restarts() -> None:
 def _different(name: str, value: Any) -> Any:
     if isinstance(value, bool):
         return not value
+    if isinstance(value, VoiceType):
+        return next(v.value for v in VoiceType if v is not value)
     low, high = NUMBER_RANGES[name]
     return high if value != high else low
 
@@ -367,7 +371,6 @@ FORBIDDEN_MODULES = {
     "smtplib",
     "subprocess",
     "PyQt6.QtNetwork",
-    "PyQt6.QtMultimedia",
 }
 FORBIDDEN_NAMES = {
     "QNetworkAccessManager",
@@ -376,11 +379,19 @@ FORBIDDEN_NAMES = {
     "QCamera",
     "QMediaCaptureSession",
     "QAudioInput",
+    "QAudioSource",
+    "QMediaRecorder",
+    "QImageCapture",
     "QMediaDevices",
     "QScreenCapture",
+    "QWindowCapture",
     "grabWindow",
     "grabWidget",
 }
+MULTIMEDIA = "PyQt6.QtMultimedia"
+MULTIMEDIA_MODULE = PACKAGE / "integration" / "voice.py"
+"""The only module allowed to import Qt Multimedia (Phase 5.2B), and only for playback."""
+MULTIMEDIA_ALLOWED = {"QMediaPlayer", "QAudioOutput"}
 
 
 STORAGE_MODULE = PACKAGE / "core" / "storage.py"
@@ -398,11 +409,17 @@ def test_privacy_claims_hold_in_the_code(path: Path) -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                assert not alias.name.startswith(MULTIMEDIA), alias.name
                 assert alias.name.split(".")[0] not in FORBIDDEN_MODULES, alias.name
                 assert alias.name not in FORBIDDEN_MODULES, alias.name
                 if not may_touch_files:
                     assert alias.name.split(".")[0] not in FILE_MODULES, alias.name
         elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.startswith(MULTIMEDIA):
+                # Playback only: no recording, capture or device listing.
+                assert path == MULTIMEDIA_MODULE, f"{path.name} imports Qt Multimedia"
+                assert node.module == MULTIMEDIA, node.module
+                assert {a.name for a in node.names} <= MULTIMEDIA_ALLOWED, node.module
             assert node.module.split(".")[0] not in FORBIDDEN_MODULES, node.module
             assert node.module not in FORBIDDEN_MODULES, node.module
             if not may_touch_files:

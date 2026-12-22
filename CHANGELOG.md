@@ -4,6 +4,36 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
+## Unreleased (Phase 5.2B, natural voice; version still 0.3.0)
+
+Not released. The recordings can't be distributed until Resemble AI confirms
+redistribution rights, so packages built now contain none and behave exactly
+like 0.3.0 except for the new setting.
+
+### Added
+
+- **Voice type** (Settings → Alerts): *System voice* (default, unchanged for
+  existing users) or *Natural voice (AI-generated)*. The natural voice plays
+  recordings that ship with the add-on, locally, through Qt Multimedia. Your
+  own messages, unrecorded lines and escalation counts above 9 use the
+  system voice. The setting says how many messages are recorded and why the
+  system voice is used when it is.
+- Test voice previews the natural voice with a recorded sample.
+- Anki Bully's voice now stops as soon as card audio starts (recordings and
+  system speech alike). Anki's own audio queue is never touched.
+- New config key `voice_type` (`"system"` or `"natural"`).
+- Packaging: a release gate that leaves voice recordings out unless the
+  voice is approved in both the build script and the voice's index.
+- `tools/headless/run_voice.py` (isolated real-Anki playback checks with
+  synthetic tones) and `tools/voices/install_private_voice.py` (private
+  development recordings, never packaged).
+
+### Changed
+
+- CI installs `libpulse0` on Linux, which Qt Multimedia needs, and prints
+  the Qt and audio environment.
+- The privacy statement now mentions bundled recordings played locally.
+
 ## 0.3.0: First public desktop beta (prepared 2026-12-20, not yet released)
 
 Phase 5 (local focus analytics and remembered learned timings) plus the

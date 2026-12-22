@@ -160,6 +160,19 @@ Deferred from the earlier plan:
   collection)
 - Calibrating the adaptive parameters (needs real usage data first)
 
+### Phase 5.2B: Natural voice playback (in progress; distribution blocked)
+
+- Recorded natural voice (Chatterbox Turbo default voice, AI-generated,
+  made in advance) played locally with Qt Multimedia; system speech for
+  custom messages, unrecorded lines and escalation counts above 9 ✅
+- Deterministic message-to-recording keys; stale recordings never play ✅
+- Voice type choice, preview and AI disclosure in Settings → Alerts ✅
+- Card audio always wins; one voice channel, no overlap ✅
+- Release gate: recordings are packaged only once the voice is approved ✅
+- **Blocked:** redistribution permission from Resemble AI (pending), then
+  the full recording library and manual checks on Windows and Linux. See
+  [VOICE.md](VOICE.md).
+
 ## Phase 6: Mobile communication
 
 - Versioned, documented local event protocol (parsed in `core/`)
@@ -177,7 +190,7 @@ Deferred from the earlier plan:
 
 - Same protocol and privacy guarantees as Android, within iOS platform limits
 
-## Phase 9: Production release (in progress: v0.3.0 beta ready to publish)
+## Phase 9: Production release (in progress: v0.3.0 beta prepared; publication postponed for the natural voice)
 
 - `.ankiaddon` packaging automation ✅ (reproducible, validated, checksums)
 - Release process, versioning and user documentation ✅ ([RELEASE.md](RELEASE.md),

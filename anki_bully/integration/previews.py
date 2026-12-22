@@ -12,10 +12,12 @@ from Qt, and it never logs message text.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from ..core.messages import ComposedMessage, SpokenPart
+from ..core.voice import NaturalVoiceStatus, VoiceType
 from .interventions import NOTIFICATION_TITLE
 
 PREVIEW_TAG = "preview"
@@ -27,9 +29,21 @@ class PreviewSpeaker(Protocol):
 
     def is_speaking(self) -> bool: ...
 
-    def speak(self, text: str, *, volume: float | None = None, tag: str = ...) -> bool: ...
+    def speak(
+        self,
+        text: str,
+        *,
+        parts: Sequence[SpokenPart] = ...,
+        volume: float | None = None,
+        tag: str = ...,
+        voice_type: VoiceType | None = None,
+    ) -> bool: ...
 
     def stop(self, tag: str | None = None) -> None: ...
+
+    def natural_status(self) -> NaturalVoiceStatus: ...
+
+    def has_recording(self, parts: Sequence[SpokenPart]) -> bool: ...
 
 
 class PreviewNotifier(Protocol):
@@ -61,7 +75,27 @@ class PreviewService:
         self._audio_playing = audio_playing
         self._logger = logger
 
-    def test_voice(self, text: str, volume: float) -> PreviewResult:
+    def natural_voice_status(self) -> NaturalVoiceStatus:
+        """For Settings: is the natural voice installed and usable?"""
+        speaker = self._speaker
+        if speaker is None:
+            return NaturalVoiceStatus(False, reason="voice isn't available in this Anki")
+        try:
+            return speaker.natural_status()
+        except Exception as exc:
+            self._logger.warning("Natural voice check failed (%s).", type(exc).__name__)
+            return NaturalVoiceStatus(False, reason="checking it failed (see the add-on log)")
+
+    def test_voice(
+        self,
+        text: str,
+        volume: float,
+        *,
+        voice_type: VoiceType = VoiceType.SYSTEM,
+        samples: Sequence[ComposedMessage] = (),
+    ) -> PreviewResult:
+        """Speak ``text`` with the system voice, or for the natural voice the first of
+        ``samples`` that has a recording (``text`` with the system voice if none has)."""
         speaker = self._speaker
         if speaker is None:
             return PreviewResult(False, "Voice isn't available in this Anki.")
@@ -70,9 +104,32 @@ class PreviewService:
                 return PreviewResult(False, "Card audio is playing. Try again when it ends.")
             if speaker.is_speaking():
                 return PreviewResult(False, "Already speaking. Try again when it finishes.")
-            if speaker.speak(text, volume=volume, tag=PREVIEW_TAG):
-                self._logger.info("Voice preview played (volume %.0f%%).", volume * 100)
-                return PreviewResult(True, f"Speaking a sample at {volume:.0%} volume.")
+            parts: Sequence[SpokenPart] = ()
+            note = ""
+            natural = False
+            if voice_type is VoiceType.NATURAL:
+                status = speaker.natural_status()
+                recorded = next((s for s in samples if speaker.has_recording(s.parts)), None)
+                if not status.available:
+                    note = (
+                        f" The natural voice is unavailable ({status.reason}), "
+                        "so this is the system voice."
+                    )
+                elif recorded is None:
+                    note = " These messages have no recording yet, so this is the system voice."
+                else:
+                    text, parts, natural = recorded.text, recorded.parts, True
+            if speaker.speak(
+                text, parts=parts, volume=volume, tag=PREVIEW_TAG, voice_type=voice_type
+            ):
+                self._logger.info(
+                    "Voice preview played (%s, volume %.0f%%).",
+                    "natural voice" if natural else "system voice",
+                    volume * 100,
+                )
+                if natural:
+                    return PreviewResult(True, f"Playing the natural voice at {volume:.0%} volume.")
+                return PreviewResult(True, f"Speaking a sample at {volume:.0%} volume.{note}")
             reason = speaker.unavailable_reason or "the speech engine didn't accept it"
             return PreviewResult(False, f"Voice is unavailable: {reason}.")
         except Exception as exc:

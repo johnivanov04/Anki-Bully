@@ -62,14 +62,22 @@ from aqt.qt import (
 
 from ..core.config import NUMBER_RANGES
 from ..core.distraction import DistractionKind
-from ..core.messages import MAX_CUSTOM_MESSAGE_LENGTH, MAX_CUSTOM_MESSAGES_PER_KEY, Personality
+from ..core.messages import (
+    MAX_CUSTOM_MESSAGE_LENGTH,
+    MAX_CUSTOM_MESSAGES_PER_KEY,
+    ComposedMessage,
+    Personality,
+)
 from ..core.settings import (
     CUSTOM_CATEGORY_LABELS,
     PERSONALITY_INFO,
     PRIVACY_POINTS,
     MessagePreview,
     SettingsSession,
+    voice_details,
+    voice_note,
 )
+from ..core.voice import VOICE_TYPE_LABELS, VoiceType
 from .layout import (
     MORE_BELOW_TEXT,
     NOTE_SCALE,
@@ -108,6 +116,8 @@ if TYPE_CHECKING:
 
 WINDOW_TITLE = "Anki Bully Settings"
 PREVIEW_COUNT = 3
+VOICE_SAMPLE_POOL = 50
+"""Natural-voice previews look through up to this many messages for a recorded one."""
 PREVIEW_KINDS = (
     (DistractionKind.INACTIVITY, "Inactivity"),
     (DistractionKind.FOCUS_LOSS, "Switching away"),
@@ -502,8 +512,9 @@ class SettingsWindow:
         self._voice = WrapCheckBox("Read messages al&oud")
         self._tip(
             self._voice,
-            "Uses your computer's built-in, offline voices. Never talks over card audio or "
-            "itself. Verified on macOS only.",
+            "Played on this computer with the voice chosen below; nothing is sent anywhere. "
+            "Never talks over card audio or itself, and stops when card audio starts. "
+            "Verified on macOS only.",
         )
         self._voice.toggled.connect(lambda on: self._set(voice_interventions=on))
         body.addWidget(self._voice)
@@ -527,10 +538,27 @@ class SettingsWindow:
         volume_row.addWidget(self._volume, 1)
         volume_row.addWidget(self._volume_value)
         body.addLayout(volume_row)
+        voice_label = QLabel("Voice &type:")
+        self._voice_type_label = voice_label
+        self._voice_type = QComboBox()
+        for voice_type, label in VOICE_TYPE_LABELS.items():
+            self._voice_type.addItem(label, voice_type.value)
+        self._voice_type.setAccessibleName("Voice")
+        voice_label.setBuddy(self._voice_type)
+        self._voice_type.currentIndexChanged.connect(self._on_voice_type)
+        voice_row = Reflow([voice_label, self._voice_type])
+        voice_row.setContentsMargins(self._indent, 0, 0, 0)
+        body.addWidget(voice_row)
+        self._natural_status = self._previews.natural_voice_status()
+        self._voice_note = self._note("", indent=True)
+        self._voice_note.setTextFormat(Qt.TextFormat.PlainText)
+        self._tip(self._voice_type, voice_details(self._natural_status))
+        self._tip(self._voice_note, voice_details(self._natural_status))
+        body.addWidget(self._voice_note)
         test_voice = QPushButton("Test &voice")
         test_notice = QPushButton("Test &notification")
         tests_details = (
-            "Uses your current, unsaved personality and volume. Tests don't count as "
+            "Uses your current, unsaved personality, voice and volume. Tests don't count as "
             "distractions and don't affect the cooldown."
         )
         for push in (test_voice, test_notice):
@@ -765,6 +793,7 @@ class SettingsWindow:
             self._voice.setChecked(d.voice_interventions)
             self._volume.setValue(round(d.voice_volume * 100))
             self._volume_value.setText(f"{round(d.voice_volume * 100)}%")
+            self._voice_type.setCurrentIndex(self._voice_type.findData(d.voice_type.value))
             self._cooldown.setValue(d.intervention_cooldown_seconds)
             self._reminders.setChecked(d.persistent_reminders)
             self._interval.setValue(d.reminder_interval_seconds)
@@ -798,13 +827,25 @@ class SettingsWindow:
         ):
             widget.setEnabled(d.interventions_enabled)
         voice_on = d.interventions_enabled and d.voice_interventions
-        voice_widgets: tuple[QWidget, ...] = (self._volume, self._volume_label, self._volume_value)
+        voice_widgets: tuple[QWidget, ...] = (
+            self._volume,
+            self._volume_label,
+            self._volume_value,
+            self._voice_type,
+            self._voice_type_label,
+            self._voice_note,
+        )
         for dependent in voice_widgets:
             dependent.setEnabled(voice_on)  # labels grey out with the control they describe
+        self._voice_note.setText(voice_note(d.voice_type, self._natural_status))
         reminders_on = d.interventions_enabled and d.persistent_reminders
         reminder_widgets: tuple[QWidget, ...] = (self._interval, self._every_label)
         for dependent in reminder_widgets:
             dependent.setEnabled(reminders_on)
+
+    def _on_voice_type(self, index: int) -> None:
+        if index >= 0:
+            self._set(voice_type=str(self._voice_type.itemData(index)))
 
     def _on_volume(self, value: int) -> None:
         self._volume_value.setText(f"{value}%")
@@ -889,7 +930,15 @@ class SettingsWindow:
         return preview.samples(self._preview_kind_value(), 1)[0].text
 
     def _test_voice(self) -> None:
-        result = self._previews.test_voice(self._sample_text(), self._session.draft.voice_volume)
+        draft = self._session.draft
+        samples: list[ComposedMessage] = []
+        if draft.voice_type is VoiceType.NATURAL:
+            # Every message of this kind, so a recorded one can be found if there is one.
+            preview = MessagePreview(draft.personality, self._session.custom_messages())
+            samples = preview.samples(self._preview_kind_value(), VOICE_SAMPLE_POOL)
+        result = self._previews.test_voice(
+            self._sample_text(), draft.voice_volume, voice_type=draft.voice_type, samples=samples
+        )
         self._show_status(result.message)
 
     def _test_notification(self) -> None:

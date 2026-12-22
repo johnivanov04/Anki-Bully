@@ -24,6 +24,10 @@ transactions. Opening handles the failure modes explicitly:
 - locked → retried for up to :data:`BUSY_TIMEOUT_MS`, then the write fails;
 - read-only or otherwise unwritable → writes fail.
 
+It also reads (never writes) the natural-voice recordings that come with
+the add-on, under ``voices/`` in the add-on folder: :func:`read_voice_index`
+and :func:`voice_clip_path`.
+
 Failures raise :class:`StorageError`, which callers treat as non-fatal. The
 stores aren't thread-safe; the integration layer uses each from a single
 worker thread. Nothing here stores card IDs, card or note content, deck
@@ -802,3 +806,51 @@ class TimingStore(_Database):
             return True
 
         return self._run(write, create=True, default=False)
+
+
+# -- Bundled natural-voice recordings (read-only) -----------------------------------------------
+
+
+def read_voice_index(folder: Path, *, limit: int) -> bytes | None:
+    """The voice folder's ``index.json``, or ``None`` if there's no voice installed.
+
+    Raises :class:`StorageError` if it exists but can't be read or is over ``limit`` bytes.
+    """
+    path = folder / "index.json"
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as f:
+            data = f.read(limit + 1)
+    except OSError as exc:
+        raise StorageError(f"The voice index couldn't be read ({type(exc).__name__}).") from exc
+    if len(data) > limit:
+        raise StorageError("The voice index is too large.")
+    return data
+
+
+def voice_clip_path(folder: Path, file: str, sha256: str, *, limit: int) -> Path | None:
+    """The recording ``file`` in ``folder`` if it's a regular file whose SHA-256 is ``sha256``.
+
+    ``file`` must be a bare file name (the index is validated that way too), and
+    symbolic links are refused, so nothing outside the voice folder is read. ``None``
+    if the file is missing, unreadable, too large or doesn't match its checksum
+    (corrupted or replaced): the caller then uses the system voice.
+    """
+    if not file or Path(file).name != file or file in (".", ".."):
+        return None
+    path = folder / file
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("rb") as f:
+            while chunk := f.read(65536):
+                size += len(chunk)
+                if size > limit:
+                    return None
+                digest.update(chunk)
+    except OSError:
+        return None
+    return path if digest.hexdigest() == sha256 else None

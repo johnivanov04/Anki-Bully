@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import random
+from collections.abc import Sequence
 
 import pytest
 
 from anki_bully.core.distraction import DistractionKind, DistractionState
 from anki_bully.core.interventions import InterventionEngine, InterventionSettings
-from anki_bully.core.messages import CustomMessages, MessagePicker, Personality
+from anki_bully.core.messages import CustomMessages, MessagePicker, Personality, SpokenPart
 from anki_bully.integration.interventions import (
     DEFERRED_MAX_AGE_SECONDS,
     DEFERRED_PREFIX,
@@ -26,6 +27,7 @@ CUSTOM = CustomMessages(any_kind=(SECRET,))
 class FakeSpeaker:
     def __init__(self) -> None:
         self.spoken: list[str] = []
+        self.parts: list[tuple[SpokenPart, ...]] = []
         self.speaking = False
         self.available = True
         self.prepared = 0
@@ -39,7 +41,8 @@ class FakeSpeaker:
     def is_speaking(self) -> bool:
         return self.speaking
 
-    def speak(self, text: str) -> bool:
+    def speak(self, text: str, *, parts: Sequence[SpokenPart] = ()) -> bool:
+        self.parts.append(tuple(parts))
         if self.fail is not None:
             raise self.fail
         if not self.available:

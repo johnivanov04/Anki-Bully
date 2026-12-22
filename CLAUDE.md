@@ -11,8 +11,10 @@ before making design changes.
 
 Current version: **0.3.0** (see `CHANGELOG.md`), the first public desktop
 beta: Phases 0–5.1 plus release engineering. It's prepared but not yet
-tagged or published (`docs/RELEASE.md`). Release work only, no new product
-features. Don't tag, publish or post anywhere unless asked.
+tagged or published (`docs/RELEASE.md`). Publication is postponed for
+**Phase 5.2B, natural voice playback** (in progress, version stays 0.3.0;
+distribution of recordings blocked until Resemble AI grants permission, see
+`docs/VOICE.md`). Don't tag, publish or post anywhere unless asked.
 Current phase: **Phase 4, settings interface (done; 4.1 layout polish done).** A native Qt
 settings window (Tools → Anki Bully → Settings…, Add-ons → Config) edits the
 same validated config. Built on **Phase 3.1, intervention reliability.** The add-on
@@ -57,8 +59,10 @@ Run all four before reporting work as done.
   a numeric ID, so the package name is not stable at runtime. Pass `__name__`
   to `mw.addonManager` APIs.
 - Import Qt only via `from aqt.qt import ...`, never from `PyQt6` directly.
-  Sole exception: `PyQt6.QtTextToSpeech` in `integration/delivery.py`
-  (`aqt.qt` doesn't re-export it), imported lazily and treated as
+  Sole exceptions (`aqt.qt` re-exports neither): `PyQt6.QtTextToSpeech` in
+  `integration/delivery.py`, and `PyQt6.QtMultimedia` (only `QMediaPlayer`
+  and `QAudioOutput`; a test forbids capture classes) in
+  `integration/voice.py`. Both are imported lazily and treated as
   unavailable on `ImportError`.
 - No third-party runtime dependencies. Anki bundles everything the add-on can
   rely on.
@@ -99,7 +103,7 @@ Run all four before reporting work as done.
   Exports go through `write_file_safely` (in place, previous contents
   restored on failure).
 - Headless real-Anki drivers: `run_phase4.py`, `run_phase5.py`,
-  `run_install.py` (install/upgrade/removal). All go through the isolation
+  `run_install.py` (install/upgrade/removal), `run_voice.py` (playback). All go through the isolation
   guard, which also disables QtWebEngine's GPU for stability.
 - Review hook callbacks live on `ReviewSessionController`. Register and remove them
   only in `integration/addon.py` (`_register_hooks`/`_unregister_hooks`), and
@@ -171,6 +175,18 @@ Run all four before reporting work as done.
 - Speech must never overlap: `QtSpeaker` stays busy until Qt reports
   completion or a conservative length estimate runs out, and explicitly
   stops an utterance whose end was never confirmed before the next.
+- Natural voice (Phase 5.2B, see `docs/VOICE.md`): every spoken message goes
+  through the shared `VoiceChannel`; recordings are looked up by
+  `core/voice.clip_key` (personality + exact text), so changed text never
+  plays a stale clip. Never generate audio at runtime. Deliver Qt
+  Multimedia signals deferred (`QTimer.singleShot(0)` plus a generation
+  check); calling `stop`/`setSource` inside a signal crashes Qt 6.11.
+  Never call `av_player` methods; only observe `current_player` and
+  `av_player_did_begin_playing` (a test enforces it). Recordings live in
+  `anki_bully/voices/` (gitignored); only voices in `APPROVED_VOICES` whose
+  index says `approved` are packaged. Never commit Turbo recordings or add a
+  voice to `APPROVED_VOICES` until permission is confirmed. Tests use
+  synthetic tones (`tests/voice_fixtures.py`).
 - Speech and OS notifications are local only. Never run a shell or
   subprocess with message text.
 - Prefer polling public state (`applicationState()`, `activeWindow()`,

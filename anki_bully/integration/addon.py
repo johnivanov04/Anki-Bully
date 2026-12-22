@@ -57,6 +57,7 @@ from ..core.messages import MessagePicker, Personality
 from ..core.report import LearningSummary, Period, learning_summary
 from ..core.session import Clock, EndReason, ReviewSessionTracker
 from ..core.storage import StorageError
+from ..core.voice import NATURAL_VOICE_FOLDER
 from .analytics import (
     DataStatus,
     ProfileData,
@@ -71,6 +72,7 @@ from .interventions import InterventionDispatcher
 from .menu import AddonMenu, MenuActions
 from .previews import PreviewService
 from .session_controller import ReviewSessionController, TimerHandle
+from .voice import ClipPlayer, QtClipPlayer, VoiceChannel
 
 if TYPE_CHECKING:
     from aqt.main import AnkiQt
@@ -171,7 +173,8 @@ _context: _Context | None = None
 _active_config: AddonConfig | None = None
 _controller: ReviewSessionController | None = None
 _menu: AddonMenu | None = None
-_speaker: QtSpeaker | None = None
+_voice: VoiceChannel | None = None
+"""The one voice channel (system speech and natural-voice recordings)."""
 _tray: TrayNotifier | None = None
 _settings_window: SettingsWindowLike | None = None
 _window_factory: WindowFactory = _default_window_factory
@@ -203,12 +206,12 @@ def setup(mw: AnkiQt, module: str, *, clock: Clock = time.monotonic) -> AddonCon
 
     ``clock`` exists for tests; Anki always uses the monotonic default.
     """
-    global _context, _speaker, _tray, _menu
+    global _context, _voice, _tray, _menu
     teardown()
     logger = mw.addonManager.get_logger(module)
     _context = _Context(mw, module, logger, clock)
     config = _load_config(mw.addonManager.getConfig(module), logger)
-    _speaker = QtSpeaker(mw, config.voice_volume, logger, clock)
+    _voice = _make_voice(mw, module, config, logger, clock)
     _tray = TrayNotifier(mw, logger)
     _install(config)
     mw.addonManager.setConfigUpdatedAction(module, _on_config_updated)
@@ -239,7 +242,7 @@ def teardown(reason: EndReason = EndReason.RECONFIGURED) -> None:
     Keeps the adaptive history, any break and the intervention memory (they
     are per profile, not per installation).
     """
-    global _menu, _speaker, _tray, _active_config, _context
+    global _menu, _voice, _tray, _active_config, _context
     _unregister_lifecycle_hooks()
     _close_settings_window()
     _close_report_window()
@@ -248,9 +251,9 @@ def teardown(reason: EndReason = EndReason.RECONFIGURED) -> None:
     menu, _menu = _menu, None
     if menu is not None:
         menu.remove()
-    speaker, _speaker = _speaker, None
-    if speaker is not None:
-        speaker.shutdown()
+    voice, _voice = _voice, None
+    if voice is not None:
+        voice.shutdown()
     tray, _tray = _tray, None
     if tray is not None:
         tray.shutdown()
@@ -445,8 +448,7 @@ def _install(config: AddonConfig) -> None:
     mw, logger, clock = _context.mw, _context.logger, _context.clock
     _teardown_tracking(EndReason.RECONFIGURED)
     _active_config = config
-    if _speaker is not None:
-        _speaker.volume = config.voice_volume
+    _configure_voice(config)
     if not config.enabled:
         data = _profile_data
         if data is not None:
@@ -584,7 +586,7 @@ def _build_interventions(config: AddonConfig) -> InterventionDispatcher | None:
         clock=clock,
         show_in_app=show_in_app,
         system_notifier=_tray if settings.system_notifications else None,
-        speaker=_speaker if settings.voice else None,
+        speaker=_voice if settings.voice else None,
         is_app_active=_app_is_active,
         audio_playing=_card_audio_playing,
         on_delivery=_router.delivery,
@@ -632,8 +634,36 @@ def apply_config(raw: dict[str, Any] | None, *, from_settings_window: bool = Fal
 def _set_active_config(config: AddonConfig) -> None:
     global _active_config
     _active_config = config
-    if _speaker is not None:
-        _speaker.volume = config.voice_volume
+    _configure_voice(config)
+
+
+def _make_voice(
+    mw: AnkiQt, module: str, config: AddonConfig, logger: logging.Logger, clock: Clock
+) -> VoiceChannel:
+    def start_timer(interval_ms: int, callback: Callable[[], None]) -> TimerHandle:
+        # Single shot, parented to the main window; the channel stops and deletes it.
+        timer: TimerHandle = mw.progress.timer(interval_ms, callback, False, False, parent=mw)
+        return timer
+
+    def make_player(on_finished: Callable[[], None], on_error: Callable[[str], None]) -> ClipPlayer:
+        return QtClipPlayer(mw, on_finished, on_error)
+
+    folder = Path(mw.addonManager.addonsFolder(module)) / "voices" / NATURAL_VOICE_FOLDER
+    return VoiceChannel(
+        system=QtSpeaker(mw, config.voice_volume, logger, clock),
+        folder=folder,
+        logger=logger,
+        start_timer=start_timer,
+        player_factory=make_player,
+        voice_type=config.voice_type,
+        clock=clock,
+    )
+
+
+def _configure_voice(config: AddonConfig) -> None:
+    if _voice is not None:
+        _voice.volume = config.voice_volume
+        _voice.voice_type = config.voice_type
 
 
 def _on_config_button() -> bool:
@@ -653,7 +683,7 @@ def _make_previews(parent: Any) -> PreviewService:
         show_tooltip(parent, text, NOTICE_DURATION_MS)
 
     return PreviewService(
-        speaker=_speaker,
+        speaker=_voice,
         notifier=_tray,
         show_notice=show_notice,
         audio_playing=_card_audio_playing,
@@ -839,6 +869,8 @@ def _on_addon_will_install(manager: Any, module: str) -> None:
     """Anki is about to update this add-on: let go of open files (see ProfileData)."""
     if _context is None or module != _context.module:
         return
+    if _voice is not None:
+        _voice.release_files()  # Windows can't replace a recording that's open
     data = _profile_data
     if data is not None:
         released = data.pause_for_update()
@@ -862,6 +894,12 @@ def _on_addons_will_delete(dialog: Any, ids: list[str]) -> None:
     teardown()
 
 
+def _on_card_audio_started(player: Any, tag: Any) -> None:
+    """Anki began playing card audio: our voice gives way (Anki's audio is untouched)."""
+    if _voice is not None:
+        _voice.on_card_audio_started()
+
+
 _lifecycle_hooks_registered = False
 
 
@@ -873,6 +911,7 @@ def _register_lifecycle_hooks() -> None:
     gui_hooks.addon_manager_will_install_addon.append(_on_addon_will_install)
     gui_hooks.addon_manager_did_install_addon.append(_on_addon_did_install)
     gui_hooks.addons_dialog_will_delete_addons.append(_on_addons_will_delete)
+    gui_hooks.av_player_did_begin_playing.append(_on_card_audio_started)
 
 
 def _unregister_lifecycle_hooks() -> None:
@@ -888,6 +927,8 @@ def _unregister_lifecycle_hooks() -> None:
         gui_hooks.addon_manager_did_install_addon.remove(_on_addon_did_install)
     with contextlib.suppress(ValueError):
         gui_hooks.addons_dialog_will_delete_addons.remove(_on_addons_will_delete)
+    with contextlib.suppress(ValueError):
+        gui_hooks.av_player_did_begin_playing.remove(_on_card_audio_started)
 
 
 def _register_hooks(controller: ReviewSessionController) -> None:

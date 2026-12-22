@@ -136,6 +136,8 @@ class FakeGuiHooks:
         self.addon_manager_will_install_addon = FakeHook()
         self.addon_manager_did_install_addon = FakeHook()
         self.addons_dialog_will_delete_addons = FakeHook()
+        # Card audio began (Phase 5.2B: the voice channel gives way).
+        self.av_player_did_begin_playing = FakeHook()
 
     def counts(self) -> dict[str, int]:
         return {name: getattr(self, name).count() for name in self.HOOK_NAMES}
@@ -587,7 +589,9 @@ class FakeAnki:
         self.mw.app.active_window = self.mw
 
     def start_audio(self) -> None:
+        """Card audio starts: ``av_player`` sets its player, then fires the hook."""
         self.av_player.current_player = object()
+        self.hooks.av_player_did_begin_playing(self.av_player.current_player, object())
 
     def stop_audio(self) -> None:
         self.av_player.current_player = None
@@ -626,3 +630,103 @@ class FakeAnki:
     def switch_profile(self, name: str) -> None:
         self.close_profile()
         self.open_profile(name)
+
+
+# -- Phase 5.2B: natural-voice playback ---------------------------------------------------------
+
+
+class FakeClipPlayer:
+    """Stands in for ``QtClipPlayer`` (``QMediaPlayer``): ``playing`` is the ground truth.
+
+    Starting a clip while one plays, or while system speech plays (``tts``), fails the test.
+    """
+
+    instances: list[FakeClipPlayer] = []  # noqa: RUF012 (reset by make_player_factory)
+
+    def __init__(
+        self,
+        on_finished: Callable[[], None],
+        on_error: Callable[[str], None],
+        tts: Callable[[], bool] = lambda: False,
+    ) -> None:
+        self._on_finished = on_finished
+        self._on_error = on_error
+        self._tts = tts
+        self.played: list[tuple[Path, float]] = []
+        self.playing: Path | None = None
+        self.stops = 0
+        self.shut_down = False
+        self.fail_play: Exception | None = None
+        FakeClipPlayer.instances.append(self)
+
+    def play(self, path: Path, volume: float) -> None:
+        assert not self.shut_down, "played after shutdown"
+        assert self.playing is None, "the add-on must not overlap recordings"
+        assert not self._tts(), "a recording must not overlap system speech"
+        if self.fail_play is not None:
+            raise self.fail_play
+        self.played.append((path, volume))
+        self.playing = path
+
+    def stop(self) -> None:
+        self.stops += 1
+        self.playing = None
+
+    def shutdown(self) -> None:
+        self.shut_down = True
+        self.playing = None
+
+    # Test controls --------------------------------------------------------------------------
+
+    def finish(self) -> None:
+        """The clip played to its end (``EndOfMedia``)."""
+        assert self.playing is not None
+        self.playing = None
+        self._on_finished()
+
+    def error(self, kind: str = "FormatError") -> None:
+        """The backend couldn't decode or play it (unsupported codec, corrupted)."""
+        self._on_error(kind)
+
+
+def make_player_factory(
+    tts: Callable[[], bool] = lambda: False, *, unavailable: bool = False
+) -> Callable[[Callable[[], None], Callable[[str], None]], FakeClipPlayer]:
+    FakeClipPlayer.instances = []
+
+    def factory(on_finished: Callable[[], None], on_error: Callable[[str], None]) -> FakeClipPlayer:
+        if unavailable:
+            raise ImportError("No module named 'PyQt6.QtMultimedia'")
+        return FakeClipPlayer(on_finished, on_error, tts)
+
+    return factory
+
+
+def make_channel(
+    system: Any,
+    folder: Path | None = None,
+    *,
+    timers: FakeTimerFactory | None = None,
+    clock: Callable[[], float] | None = None,
+    voice_type: Any = None,
+    player_unavailable: bool = False,
+) -> Any:
+    """A ``VoiceChannel`` around ``system`` (a ``QtSpeaker``) with fake playback."""
+    from anki_bully.core.voice import VoiceType
+    from anki_bully.integration.voice import VoiceChannel
+
+    timer_factory = timers or FakeTimerFactory()
+
+    def tts_playing() -> bool:
+        engines = FakeTextToSpeech.instances
+        return bool(engines) and engines[-1].playing
+
+    return VoiceChannel(
+        system=system,
+        folder=folder,
+        logger=logging.getLogger("test.voice"),
+        start_timer=timer_factory,
+        player_factory=make_player_factory(tts_playing, unavailable=player_unavailable),
+        voice_type=voice_type or VoiceType.SYSTEM,
+        clock=clock or FakeClock(),
+    )

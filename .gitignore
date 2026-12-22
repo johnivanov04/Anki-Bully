@@ -41,3 +41,10 @@ anki-bully-focus*.csv
 .DS_Store
 .idea/
 .vscode/
+
+# Local voice prototyping (models, environments, generated audio); never committed or packaged
+voice-lab/
+
+# Natural-voice recordings installed for local development. They're private until
+# redistribution is approved (see docs/VOICE.md); remove this rule only then.
+anki_bully/voices/

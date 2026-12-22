@@ -14,6 +14,7 @@
     "system_notifications": false,
     "voice_interventions": false,
     "voice_volume": 0.8,
+    "voice_type": "system",
     "custom_messages": {
         "inactivity": [],
         "focus_loss": [],

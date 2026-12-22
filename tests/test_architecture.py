@@ -11,6 +11,10 @@ PACKAGE = Path(__file__).resolve().parents[1] / "anki_bully"
 FORBIDDEN_IN_CORE = {"aqt", "anki", "PyQt5", "PyQt6"}
 
 
+def _tree(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
 def _imported_top_level_modules(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     modules: set[str] = set()
@@ -47,3 +51,28 @@ def test_no_third_party_runtime_dependencies(path: Path) -> None:
 
     outside = _imported_top_level_modules(path) - set(sys.stdlib_module_names) - ANKI_PROVIDED
     assert not outside, f"{path.name} imports {sorted(outside)}, which Anki doesn't provide"
+
+
+AV_PLAYER_CHANGES = {
+    "play_file",
+    "play_tags",
+    "insert_file",
+    "append_tags",
+    "clear_queue_and_maybe_interrupt",
+    "stop_and_clear_queue",
+    "stop_and_clear_queue_if_caller",
+    "toggle_pause",
+    "seek_relative",
+    "replay",
+}
+
+
+@pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
+def test_anki_audio_is_only_observed(path: Path) -> None:
+    """Card audio is never cleared, interrupted or changed (Phase 5.2B): the add-on only
+    reads ``av_player.current_player`` and plays its own voice through its own player."""
+    for node in ast.walk(_tree(path)):
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id == "av_player":
+                assert node.attr == "current_player", f"{path.name}: av_player.{node.attr}"
+            assert node.attr not in AV_PLAYER_CHANGES, f"{path.name}: {node.attr}"

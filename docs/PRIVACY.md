@@ -187,6 +187,16 @@ memory. **Reset learned timings…** forgets them in memory and on disk.
 - **Speech** (off by default) uses Qt's text-to-speech with your operating
   system's built-in, local voices. The add-on never sends text to an online
   speech service, and never passes message text to a shell or another program.
+- **Natural voice** (Phase 5.2B, a choice under Speech; the system voice is
+  the default). These are **AI-generated recordings** made in advance with
+  Chatterbox Turbo (Resemble AI) and played from the add-on's own folder
+  with Qt Multimedia. Nothing is generated, downloaded or sent anywhere while
+  you use Anki, and no AI model runs on your computer. The add-on uses only
+  Qt Multimedia's playback classes; a test forbids its recording and capture
+  classes. Which message was spoken isn't recorded or logged. Your own
+  messages always use the system voice. Recordings are verified against
+  their checksums before playing; the add-on only reads them. Released
+  packages don't contain any recordings yet (see [VOICE.md](VOICE.md)).
 - How soon you resume after a message is recorded only with focus
   analytics on, as described above. Persistent reminders (off by default)
   only check whether the same distraction is still going (Anki still in the
