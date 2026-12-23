@@ -247,8 +247,13 @@ class SettingsWindow:
         # for a different object at the same address (a crash on Linux CI).
         self._buttons = buttons
         # Enter means Save: no other push button may become the default when focused.
-        for push in dialog.findChildren(QPushButton):
-            push.setAutoDefault(push is save)
+        # The page buttons are WrapPushButtons, which never are; the box's own are
+        # set here. Never findChildren(QPushButton): PyQt filters a dialog's
+        # children by their Python wrappers, and a stale one (an object Qt deleted,
+        # its address reused) passes for a button (Windows CI crashed on that).
+        for push in buttons.buttons():
+            if isinstance(push, QPushButton):
+                push.setAutoDefault(push is save)
         del save, cancel, defaults
 
         self._refresh()
@@ -1040,13 +1045,11 @@ class SettingsWindow:
 
     def _scroll(self, page: QWidget) -> QWidget:
         """A vertically scrolling tab with a "More below" button while content is clipped."""
-        container, more = scroll_with_more(
+        container, more, area = scroll_with_more(
             page, self._note_font, "More settings below. Click or scroll to see them."
         )
         self._more_buttons.append(more)
-        area = container.findChild(QScrollArea)
-        if area is not None:
-            self._scroll_areas.append(area)
+        self._scroll_areas.append(area)
         return container
 
 

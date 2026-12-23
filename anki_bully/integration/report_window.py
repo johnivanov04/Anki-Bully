@@ -47,7 +47,6 @@ from aqt.qt import (
     QProgressBar,
     QPushButton,
     QRectF,
-    QScrollArea,
     QSize,
     QSizePolicy,
     QStyle,
@@ -384,13 +383,12 @@ class ReportWindow:
         layout_content.setSpacing(SPACING)
         self._content = content
         self._build_content(layout_content)
-        container, self._more = scroll_with_more(
+        container, self._more, self._area = scroll_with_more(
             content,
             self._note_font,
             "More of the report below. Click or scroll to see it.",
             on_resize=lambda width: self._reflow_tiles(width=width),
         )
-        self._area = container.findChild(QScrollArea)
         layout.addWidget(container, 1)
 
         self._status = QLabel()
@@ -402,9 +400,11 @@ class ReportWindow:
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         export = QPushButton("E&xport CSV…")
+        export.setAutoDefault(False)
         set_tip(export, "Save every recorded session of this profile as a CSV file.")
         export.clicked.connect(lambda _checked=False: self._export())
         settings = QPushButton("&Settings…")
+        settings.setAutoDefault(False)
         set_tip(settings, "Turn analytics on or off, delete data, or reset learned timings.")
         settings.clicked.connect(lambda _checked=False: self._hooks.open_settings())
         buttons.addButton(export, QDialogButtonBox.ButtonRole.ActionRole)
@@ -413,8 +413,12 @@ class ReportWindow:
         close = buttons.button(QDialogButtonBox.StandardButton.Close)
         if close is not None:
             close.clicked.connect(lambda _checked=False: dialog.reject())
-        for push in dialog.findChildren(QPushButton):
-            push.setAutoDefault(False)
+        # Never findChildren(QPushButton): PyQt filters a dialog's children by their
+        # Python wrappers, and a stale one (an object Qt deleted, its address
+        # reused) passes for a button (Windows CI crashed on exactly that).
+        for push in buttons.buttons():
+            if isinstance(push, QPushButton):
+                push.setAutoDefault(False)
         self._export_button = export
         layout.addWidget(buttons)
 

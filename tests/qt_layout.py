@@ -64,30 +64,30 @@ def laid_out(root: QWidget, *, hidden: bool = False) -> list[QWidget]:
     (:data:`COMPOSITE`) are returned, but not entered. ``hidden`` includes
     hidden widgets (and their contents) too.
     """
+    # A loop, not closures calling each other: such closures form a reference
+    # cycle that keeps every wrapper they touched alive until Python's garbage
+    # collector runs, which is how stale wrappers come about.
     found: list[QWidget] = []
-
-    def visit_layout(layout: QLayout) -> None:
+    layouts: list[QLayout] = []
+    if (top := root.layout()) is not None:
+        layouts.append(top)
+    while layouts:
+        layout = layouts.pop(0)
         for index in range(layout.count()):
             item = layout.itemAt(index)
             if item is None:
                 continue
             widget = item.widget()
-            if widget is not None:
-                visit_widget(widget)
-            elif (inner := item.layout()) is not None:
-                visit_layout(inner)
-
-    def visit_widget(widget: QWidget) -> None:
-        if widget.isHidden() and not hidden:
-            return
-        found.append(widget)
-        layout = widget.layout()
-        if layout is not None and not isinstance(widget, COMPOSITE):
-            visit_layout(layout)
-
-    layout = root.layout()
-    if layout is not None:
-        visit_layout(layout)
+            if widget is None:
+                if (inner := item.layout()) is not None:
+                    layouts.append(inner)
+                continue
+            if widget.isHidden() and not hidden:
+                continue
+            found.append(widget)
+            own = widget.layout()
+            if own is not None and not isinstance(widget, COMPOSITE):
+                layouts.append(own)
     return found
 
 
@@ -212,21 +212,16 @@ def _label(widget: QWidget) -> str:
     return f"{type(widget).__name__} {shown[:40]!r}"
 
 
-def explain_minimum_width(root: QWidget, available: int, *, everything: bool = False) -> list[str]:
-    """Why ``root`` can't be narrower than its minimum: its layout tree, with each
-    item's minimum width.
+class _Explainer:
+    """explain_minimum_width's walk. Methods, not nested closures calling each other:
+    those form a reference cycle that keeps the wrappers they touched alive until the
+    garbage collector runs (the stale-wrapper hazard)."""
 
-    A layout or widget whose minimum exceeds the room it has is expanded, listing
-    every child (with its grid cell) and expanding, in turn, the children too wide
-    for the room left inside the margins. So a failure points straight at the
-    widgets that can't shrink, or at a row whose columns add up to too much. Each
-    widget line shows its minimum, ``minimumSizeHint``, ``sizeHint``, horizontal
-    size policy and actual geometry. A diagnostic for failure messages; it asserts
-    nothing. ``everything`` expands the whole tree.
-    """
-    lines: list[str] = []
+    def __init__(self, everything: bool) -> None:
+        self.everything = everything
+        self.lines: list[str] = []
 
-    def describe(widget: QWidget) -> str:
+    def describe(self, widget: QWidget) -> str:
         geometry = widget.geometry()
         return (
             f"{_label(widget)} (minimumSizeHint {widget.minimumSizeHint().width()}, "
@@ -235,23 +230,23 @@ def explain_minimum_width(root: QWidget, available: int, *, everything: bool = F
             f"at x={geometry.x()} w={geometry.width()})"
         )
 
-    def visit_widget(depth: int, widget: QWidget, minimum: int, room: int, cell: str) -> None:
-        lines.append(f"{'  ' * depth}{minimum:>5}{cell} {describe(widget)}")
+    def visit_widget(self, depth: int, widget: QWidget, minimum: int, room: int, cell: str) -> None:
+        self.lines.append(f"{'  ' * depth}{minimum:>5}{cell} {self.describe(widget)}")
         layout = widget.layout()
         if layout is None or isinstance(widget, (QComboBox, QAbstractSpinBox)):
             return
-        if minimum <= room and not everything:
+        if minimum <= room and not self.everything:
             return
         own = widget.contentsMargins()
-        visit_layout(depth + 1, layout, room - own.left() - own.right(), "")
+        self.visit_layout(depth + 1, layout, room - own.left() - own.right(), "")
         if own.left() or own.right():
-            lines.append(
+            self.lines.append(
                 f"{'  ' * (depth + 1)}(plus the widget's own margins {own.left()}+{own.right()})"
             )
 
-    def visit_layout(depth: int, layout: QLayout, room: int, cell: str) -> None:
+    def visit_layout(self, depth: int, layout: QLayout, room: int, cell: str) -> None:
         margins = layout.contentsMargins()
-        lines.append(
+        self.lines.append(
             f"{'  ' * depth}{layout.minimumSize().width():>5}{cell} {type(layout).__name__} "
             f"(margins {margins.left()}+{margins.right()})"
         )
@@ -267,21 +262,35 @@ def explain_minimum_width(root: QWidget, available: int, *, everything: bool = F
             elif isinstance(layout, QFormLayout):
                 row, role = layout.getItemPosition(index)
                 where = f" [row {row}, {getattr(role, 'name', role)}]"
-            visit_item(depth + 1, item, inner, where)
+            self.visit_item(depth + 1, item, inner, where)
 
-    def visit_item(depth: int, item: QLayoutItem, room: int, cell: str) -> None:
+    def visit_item(self, depth: int, item: QLayoutItem, room: int, cell: str) -> None:
         minimum = item.minimumSize().width()
         widget = item.widget()
         if widget is not None:
-            visit_widget(depth, widget, minimum, room, cell)
+            self.visit_widget(depth, widget, minimum, room, cell)
         elif (inner := item.layout()) is not None:
-            if minimum > room or everything:
-                visit_layout(depth, inner, room, cell)
+            if minimum > room or self.everything:
+                self.visit_layout(depth, inner, room, cell)
             else:
-                lines.append(f"{'  ' * depth}{minimum:>5}{cell} {type(inner).__name__}")
+                self.lines.append(f"{'  ' * depth}{minimum:>5}{cell} {type(inner).__name__}")
 
-    visit_widget(0, root, QWidgetItem(root).minimumSize().width(), available, "")
-    return lines
+
+def explain_minimum_width(root: QWidget, available: int, *, everything: bool = False) -> list[str]:
+    """Why ``root`` can't be narrower than its minimum: its layout tree, with each
+    item's minimum width.
+
+    A layout or widget whose minimum exceeds the room it has is expanded, listing
+    every child (with its grid cell) and expanding, in turn, the children too wide
+    for the room left inside the margins. So a failure points straight at the
+    widgets that can't shrink, or at a row whose columns add up to too much. Each
+    widget line shows its minimum, ``minimumSizeHint``, ``sizeHint``, horizontal
+    size policy and actual geometry. A diagnostic for failure messages; it asserts
+    nothing. ``everything`` expands the whole tree.
+    """
+    explainer = _Explainer(everything)
+    explainer.visit_widget(0, root, QWidgetItem(root).minimumSize().width(), available, "")
+    return explainer.lines
 
 
 def offscreen_styles() -> list[str]:

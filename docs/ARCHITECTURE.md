@@ -610,8 +610,12 @@ window.
     `vertical` aligns the cells (`"center"`, `"top"`, `"fill"`). A row's own
     contents margins (an indent) count toward its width. Two-column lists
     (privacy points, the report's breakdown) are `Reflow`s with `columns=2`.
-  - Headings, form labels (`WrapLongRows`, and wrapped label text) and
-    values wrap. The tab bar scrolls if its tabs don't fit.
+  - Headings, labels and values wrap. A labelled field (Fixed threshold,
+    Grace period, Cooldown) is a `Reflow` of a wrapping label (the field's
+    buddy) and the field, placed where the platform places a form (centred on
+    macOS). Not a `QFormLayout`: it gives a label its one-line width even
+    where that's wider than the page, so the label was cut off (Windows CI,
+    2.8× text). The tab bar scrolls if its tabs don't fit.
   - Around the pages, `FitChrome` stacks a window's button box vertically
     when its buttons don't fit in a row, and raises the window's minimum
     height to what wrapped banners and check boxes need at the current width
@@ -648,6 +652,19 @@ window.
   reference a window object holds as soon as its dialog is destroyed (the
   object itself may live on until Python collects it). Connect signals to
   bound methods of widgets rather than closures that capture other widgets.
+- **No child searches (crash prevention):** the add-on never calls
+  `findChildren`/`findChild` (a test enforces it). PyQt implements them by
+  wrapping every child object, layouts included, and keeping those whose
+  *Python wrapper* has the requested type. A wrapper left over from a widget
+  Qt has deleted (kept alive by any reference, even a garbage cycle waiting
+  for collection, anywhere in Anki's process) still has its old type when Qt
+  reuses the address. Windows CI proved it: `findChildren(QWidget)` returned
+  a `QScrollBar` (or `QWidget`) wrapper on an object whose real class was
+  `QBoxLayout`, and `isVisibleTo` on it was an access violation. So windows
+  keep references to the widgets they create (`scroll_with_more` returns its
+  scroll area), take a button box's buttons from `buttons()`, and set
+  `autoDefault` on each button when it's made. The layout tests walk layouts
+  (`tests/qt_layout.laid_out`), checking composite controls as a whole.
 - **Scrolling:** tabs scroll only vertically. Whenever content is clipped, a
   "More below ↓" button appears at the bottom of the tab; it scrolls down a
   page and disappears at the end. macOS overlay scroll bars are otherwise

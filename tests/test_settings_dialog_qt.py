@@ -313,6 +313,17 @@ def test_keyboard_access(window: SettingsWindow) -> None:
     save = buttons.button(qt.QDialogButtonBox.StandardButton.Save)
     assert save is not None
     assert save.isDefault()
+    # Enter means Save, whichever button has focus: no other push button becomes
+    # the default when focused (set on each button, never by searching the dialog).
+    pushes = [p for p in buttons.buttons() if isinstance(p, qt.QPushButton)]
+    for area in window.dialog.findChildren(qt.QScrollArea):
+        pushes += [
+            w
+            for w in qt_layout.laid_out(area.widget(), hidden=True)
+            if isinstance(w, qt.QPushButton)
+        ]
+    assert len(pushes) > 10
+    assert [p.text() for p in pushes if p.autoDefault()] == [save.text()]
     for box in window.dialog.findChildren(qt.QCheckBox):
         assert "&" in box.text(), box.text()
 

@@ -324,6 +324,9 @@ class WrapPushButton(QPushButton):  # type: ignore[misc, unused-ignore]
 
     def __init__(self, text: str) -> None:
         super().__init__(text)
+        # Enter belongs to the dialog's default button (Save), never to whichever
+        # page button has focus. Set here, not by searching the dialog afterwards.
+        self.setAutoDefault(False)
         self.setSizePolicy(_wrapping_policy())
 
     def _padding(self) -> int:
@@ -893,8 +896,11 @@ class _ScrollArea(QScrollArea):  # type: ignore[misc, unused-ignore]
 
 def scroll_with_more(
     content: QWidget, font: QFont, tip: str, on_resize: Callable[[int], None] | None = None
-) -> tuple[QWidget, QToolButton]:
-    """A vertically scrolling page with a "More below" button while content is clipped.
+) -> tuple[QWidget, QToolButton, QScrollArea]:
+    """A vertically scrolling page with a "More below" button while content is clipped:
+    ``(container, more_button, scroll_area)``. Keep these rather than looking them
+    up again with ``findChild``: PyQt's lookup can return a stale wrapper (see
+    :func:`release_when_destroyed`).
 
     ``on_resize(width)`` is called whenever the visible area changes size, with
     its new width, before the page is fitted to it (the page itself can't get
@@ -923,7 +929,7 @@ def scroll_with_more(
         bar.valueChanged.connect(area.update_more)
     more.clicked.connect(area.page_down)
     area.update_more()
-    return container, more
+    return container, more, area
 
 
 def escape(text: str) -> str:

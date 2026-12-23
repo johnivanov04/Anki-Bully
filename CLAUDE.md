@@ -160,10 +160,17 @@ Run all four before reporting work as done.
 - Never keep Python references to objects Qt created itself (standard
   buttons from `QDialogButtonBox.button()`, scroll bars, viewports): PyQt
   can't tell when Qt deletes them, and a stale wrapper corrupts memory when
-  reused (a Linux CI crash). Look them up when needed. Windows call
+  reused (a Linux CI crash). Windows call
   `layout.release_when_destroyed`; connect signals to bound methods, not
   closures that capture widgets. Test helpers must not create reference
   cycles that hold widgets either.
+- Never use `findChildren`/`findChild` in the add-on (a test enforces it):
+  PyQt filters children by their Python wrapper's type, so a stale wrapper
+  left by anything in Anki's process passes for a widget (a Windows CI access
+  violation: a `QScrollBar` wrapper on what was by then a `QBoxLayout`). Keep
+  references to the widgets you create (`scroll_with_more` returns its
+  scroll area), use `QDialogButtonBox.buttons()` for a box's buttons. Tests
+  walk layouts (`tests/qt_layout.laid_out`), never `findChildren(QWidget)`.
 - Saving settings goes through `addon.apply_config()`: unchanged → no-op;
   only non-tracking settings → `controller.replace_interventions()` (no
   session restart); `TRACKING_FIELDS` changed → reinstall with Phase 3.1

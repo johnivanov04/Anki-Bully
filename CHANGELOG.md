@@ -52,8 +52,20 @@ like 0.3.0 except for the new setting.
 - A scrolling page could stay sized for text that had since rewrapped, so
   its bottom was cut off out of reach of the scroll bar. Seen with large
   text in the report's tiles and on the Alerts tab after resizing.
-- At ordinary text sizes nothing looks different: offscreen and native
-  macOS renders at 1.0× and 1.6× text are pixel-identical to before.
+- A possible crash when opening the settings window or the Focus Report:
+  both searched their own children for push buttons (`findChildren`), and
+  PyQt's search can return a stale wrapper of a widget Qt has already
+  deleted, whose address now holds another object (Windows CI crashed in the
+  layout tests' version of that search: an access violation on a
+  `QBoxLayout` wrapped as a `QScrollBar`). The windows now keep the widgets
+  they create and never search for them.
+- Settings: the Fixed threshold, Grace period and Cooldown labels could be
+  cut off at the right with large text (Windows CI at 2.8×): Qt's form
+  layout never wraps a label. They're now ordinary rows whose label wraps,
+  and whose field moves below the label when both don't fit.
+- At ordinary text sizes nothing looks different. Offscreen and native macOS
+  renders at 1.0× and 1.6× text are pixel-identical to before, except the
+  three labelled fields, which sit where they did to within a pixel.
 
 ### Changed
 
@@ -67,7 +79,10 @@ like 0.3.0 except for the new setting.
   every Focus Report state in every offscreen Qt style, at 1.0×–2.8× text
   and at the text widths Windows CI produced, at the minimum, default and a
   wide width, and while resizing back and forth. A failure prints the layout
-  tree that made the page too wide (`qt_layout.explain_minimum_width`).
+  tree that made the page too wide (`qt_layout.explain_minimum_width`). The
+  checks walk the windows' layouts rather than every child object Qt
+  created, and hold no reference cycles.
+- CI also runs on pushes to `fix/...` branches.
 
 ## 0.3.0: First public desktop beta (prepared 2026-12-20, not yet released)
 

@@ -326,6 +326,22 @@ def test_export_writes_through_the_add_on(
     assert len(source.exported) == 1, "cancelled"
 
 
+def test_no_button_takes_enter_and_the_page_is_known(window: ReportWindow) -> None:
+    """No push button becomes the default (set on each button, never by searching the
+    dialog), and the window keeps its scroll area rather than looking it up."""
+    box = window.dialog.findChild(qt.QDialogButtonBox)
+    assert box is not None
+    pushes = [p for p in box.buttons() if isinstance(p, qt.QPushButton)]
+    pushes += [
+        w
+        for w in qt_layout.laid_out(_area(window).widget(), hidden=True)
+        if isinstance(w, qt.QPushButton)
+    ]
+    assert len(pushes) >= 4  # Export CSV, Settings, Close, Open Settings
+    assert [p.text() for p in pushes if p.autoDefault() or p.isDefault()] == []
+    assert window._area is _area(window)
+
+
 def test_closing_reports_once(window: ReportWindow, source: Source) -> None:
     window.close()
     window.close()

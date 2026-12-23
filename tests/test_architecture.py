@@ -76,3 +76,16 @@ def test_anki_audio_is_only_observed(path: Path) -> None:
             if isinstance(node.value, ast.Name) and node.value.id == "av_player":
                 assert node.attr == "current_player", f"{path.name}: av_player.{node.attr}"
             assert node.attr not in AV_PLAYER_CHANGES, f"{path.name}: {node.attr}"
+
+
+@pytest.mark.parametrize("path", sorted(PACKAGE.rglob("*.py")), ids=lambda p: p.name)
+def test_widgets_are_never_looked_up_through_pyqt(path: Path) -> None:
+    """Windows CI crashed (an access violation) because ``findChildren(QWidget)``
+    returned a stale wrapper: PyQt converts every child object to a Python wrapper
+    and filters by the *wrapper's* type, so a wrapper left over from a widget Qt
+    deleted (its address now a ``QBoxLayout``) passes for a widget. Anything else in
+    Anki's process could leave such a wrapper, so the add-on keeps references to the
+    widgets it creates and never searches for them."""
+    for node in ast.walk(_tree(path)):
+        if isinstance(node, ast.Attribute):
+            assert node.attr not in {"findChildren", "findChild"}, f"{path.name}: {node.attr}"
