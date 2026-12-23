@@ -14,10 +14,12 @@ from typing import Any
 
 import aqt.qt as _qt
 from aqt.qt import (
+    QAbstractButton,
     QAbstractScrollArea,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QDialogButtonBox,
     QEvent,
     QFont,
     QFontMetrics,
@@ -28,8 +30,7 @@ from aqt.qt import (
     QPoint,
     QScrollArea,
     QStyleFactory,
-    QTabBar,
-    QToolButton,
+    QTabWidget,
     QWidget,
     QWidgetItem,
 )
@@ -39,14 +40,77 @@ from anki_bully.integration.layout import SCREEN_FRACTION, Reflow, WrapCheckBox
 sip: Any = vars(_qt)["sip"]  # re-exported by aqt.qt, though not in its type stubs
 
 
-def _inside_a_control(widget: QWidget, page: QWidget) -> bool:
-    """Parts of a composite control (a spin box's editor, a list's viewport)."""
-    parent = widget.parentWidget()
-    while parent is not None and parent is not page:
-        if isinstance(parent, (QAbstractSpinBox, QComboBox, QAbstractScrollArea)):
-            return True
-        parent = parent.parentWidget()
-    return False
+#: Controls checked as a whole: their insides are Qt's own (a spin box's editor, a
+#: combo box's popup, a list's viewport and scroll bars, a button box's standard
+#: buttons, a tab widget's tab bar).
+COMPOSITE = (
+    QAbstractSpinBox,
+    QComboBox,
+    QAbstractScrollArea,
+    QDialogButtonBox,
+    QTabWidget,
+    QAbstractButton,
+)
+
+
+def laid_out(root: QWidget, *, hidden: bool = False) -> list[QWidget]:
+    """The visible widgets the add-on placed in ``root``, found through its layouts.
+
+    Never ``findChildren(QWidget)``: that also wraps every object Qt created
+    internally (scroll bars, viewports, popups, standard buttons). Their Python
+    wrappers are exactly what PyQt can't track, and touching a stale one crashes
+    (Windows CI: an access violation in ``isVisibleTo`` while walking all of a
+    dialog's children; Linux CI before that). Composite controls
+    (:data:`COMPOSITE`) are returned, but not entered. ``hidden`` includes
+    hidden widgets (and their contents) too.
+    """
+    found: list[QWidget] = []
+
+    def visit_layout(layout: QLayout) -> None:
+        for index in range(layout.count()):
+            item = layout.itemAt(index)
+            if item is None:
+                continue
+            widget = item.widget()
+            if widget is not None:
+                visit_widget(widget)
+            elif (inner := item.layout()) is not None:
+                visit_layout(inner)
+
+    def visit_widget(widget: QWidget) -> None:
+        if widget.isHidden() and not hidden:
+            return
+        found.append(widget)
+        layout = widget.layout()
+        if layout is not None and not isinstance(widget, COMPOSITE):
+            visit_layout(layout)
+
+    layout = root.layout()
+    if layout is not None:
+        visit_layout(layout)
+    return found
+
+
+def _problems(widget: QWidget, root: QWidget, visible_width: int, name: str) -> list[str]:
+    """Cut off at the right, squeezed below its minimum, or too short for its text."""
+    problems = []
+    right = widget.mapTo(root, QPoint(0, 0)).x() + widget.width()
+    if right > visible_width:
+        problems.append(f"{name} ends at {right}, past {visible_width}")
+    minimum = QWidgetItem(widget).minimumSize().width()
+    if widget.width() < minimum:
+        problems.append(f"{name} squeezed to {widget.width()} < {minimum}")
+    # Wrapping text (labels, Wrap* controls): tall enough for every wrapped line.
+    if (
+        widget.layout() is None
+        and widget.hasHeightForWidth()
+        and widget.height() < widget.heightForWidth(widget.width())
+    ):
+        problems.append(
+            f"{name} too short for its wrapped text: "
+            f"{widget.height()} < {widget.heightForWidth(widget.width())}"
+        )
+    return problems
 
 
 def clipped(area: QScrollArea) -> list[str]:
@@ -58,29 +122,12 @@ def clipped(area: QScrollArea) -> list[str]:
     viewport = area.viewport()
     assert page is not None
     assert viewport is not None
+    visible = viewport.width()
     problems = []
-    if page.width() > viewport.width():
-        problems.append(f"page {page.width()} wider than the visible {viewport.width()}")
-    for widget in page.findChildren(QWidget):
-        if not widget.isVisibleTo(page) or _inside_a_control(widget, page):
-            continue
-        name = f"{type(widget).__name__} {getattr(widget, 'text', lambda: '')()!r}"
-        right = widget.mapTo(page, QPoint(0, 0)).x() + widget.width()
-        if right > viewport.width():
-            problems.append(f"{name} ends at {right}, past {viewport.width()}")
-        minimum = QWidgetItem(widget).minimumSize().width()
-        if widget.width() < minimum:
-            problems.append(f"{name} squeezed to {widget.width()} < {minimum}")
-        # Wrapping text (labels, Wrap* controls): tall enough for every wrapped line.
-        if (
-            widget.layout() is None
-            and widget.hasHeightForWidth()
-            and widget.height() < widget.heightForWidth(widget.width())
-        ):
-            problems.append(
-                f"{name} too short for its wrapped text: "
-                f"{widget.height()} < {widget.heightForWidth(widget.width())}"
-            )
+    if page.width() > visible:
+        problems.append(f"page {page.width()} wider than the visible {visible}")
+    for widget in laid_out(page):
+        problems += _problems(widget, page, visible, _label(widget))
     return problems
 
 
@@ -132,40 +179,27 @@ def screen_height_limit(window: QWidget) -> int:
 
 def chrome_problems(window: QWidget) -> tuple[list[str], list[str]]:
     """Problems with the controls around a window's scrolling pages (banners, the
-    Enable check box, tab bar, button rows): ``(widths, heights)``.
+    Enable check box, tab widget, button box): ``(widths, heights)``.
 
     ``widths`` lists controls cut off at the right or squeezed narrower than their
     minimum: never acceptable. ``heights`` lists controls shorter than their
     wrapped text needs, which only a screen too short for the window may cause
-    (see :func:`screen_height_limit`).
+    (see :func:`screen_height_limit`). The pages themselves are checked by
+    :func:`clipped`.
     """
-    areas = window.findChildren(QScrollArea)
     widths: list[str] = []
     heights: list[str] = []
-    for widget in window.findChildren(QWidget):
-        if (
-            not widget.isVisibleTo(window)
-            or widget.parentWidget() is None
-            or any(area.isAncestorOf(widget) for area in areas)
-            or _inside_a_control(widget, window)
-            or isinstance(widget, QToolButton)  # a tab bar's scroll arrows
-        ):
+    for widget in laid_out(window):
+        if isinstance(widget, (QScrollArea, QTabWidget)):
+            # A page, or the pages' tab widget: the pages are checked by clipped(),
+            # and a tab bar scrolls its tabs; only the right edge matters here.
+            name = _label(widget)
+            right = widget.mapTo(window, QPoint(0, 0)).x() + widget.width()
+            if right > window.width():
+                widths.append(f"{name} ends at {right}, past {window.width()}")
             continue
-        name = _label(widget)
-        right = widget.mapTo(window, QPoint(0, 0)).x() + widget.width()
-        if right > window.width():
-            widths.append(f"{name} ends at {right}, past {window.width()}")
-        minimum = QWidgetItem(widget).minimumSize().width()
-        if widget.width() < minimum and not isinstance(widget, QTabBar):  # scrolls its tabs
-            widths.append(f"{name} squeezed to {widget.width()} < {minimum}")
-        if (
-            widget.layout() is None
-            and widget.hasHeightForWidth()
-            and widget.height() < widget.heightForWidth(widget.width())
-        ):
-            heights.append(
-                f"{name} too short: {widget.height()} < {widget.heightForWidth(widget.width())}"
-            )
+        for problem in _problems(widget, window, window.width(), _label(widget)):
+            (heights if "too short" in problem else widths).append(problem)
     return widths, heights
 
 
@@ -273,9 +307,7 @@ def rearranged(page: QWidget) -> list[str]:
 def wrapped_controls(page: QWidget) -> list[str]:
     """Wrapping controls (``Wrap*``) drawn wrapped rather than as native controls."""
     return [
-        _label(widget)
-        for widget in page.findChildren(QWidget)
-        if widget.isVisibleTo(page) and getattr(widget, "wrapped", False) is True
+        _label(widget) for widget in laid_out(page) if getattr(widget, "wrapped", False) is True
     ]
 
 

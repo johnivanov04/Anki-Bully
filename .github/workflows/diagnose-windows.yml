@@ -1,0 +1,43 @@
+# TEMPORARY (fix/windows-responsive-reliability): evidence for the Windows access
+# violation in tests/qt_layout.py chrome_problems. Runs main's code (5025601),
+# where it crashed, with a tracing plugin. Removed before the branch is merged.
+name: Diagnose Windows crash
+
+on:
+  push:
+    branches: ["fix/windows-responsive-reliability"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    name: Trace main's chrome check (Anki ${{ matrix.anki }}, Windows)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        anki: ["25.7.5", "26.9.4"]
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: branch
+      - uses: actions/checkout@v4
+        with:
+          ref: 5025601
+          path: old
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dev tools and Anki ${{ matrix.anki }}
+        working-directory: old
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --group dev --group anki -c tools/ci/anki-${{ matrix.anki }}.txt
+      - name: Pytest on main's code, traced
+        working-directory: old
+        shell: bash
+        run: PYTHONPATH="$GITHUB_WORKSPACE/branch/tools/ci" python -X faulthandler -m pytest -v -p trace_chrome_crash

@@ -39,7 +39,6 @@ from aqt.qt import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFont,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -462,9 +461,8 @@ class SettingsWindow:
         self._adaptive.toggled.connect(lambda on: self._set(adaptive_inactivity=on))
         body.addWidget(self._adaptive)
         body.addWidget(self._note(ADAPTIVE_NOTE, ADAPTIVE_DETAILS, indent=True))
-        form = self._form(body)
         self._threshold = self._seconds_box("inactivity_threshold_seconds")
-        form.addRow("&Fixed threshold:", self._threshold)
+        self._field(body, "&Fixed threshold:", self._threshold)
         self._tip(
             self._threshold,
             "Time without a new question, answer reveal or grade before it counts as "
@@ -481,9 +479,8 @@ class SettingsWindow:
         self._focus.toggled.connect(lambda on: self._set(focus_loss_detection=on))
         body.addWidget(self._focus)
         body.addWidget(self._note("Anki's own windows never count.", focus_details, indent=True))
-        form = self._form(body)
         self._grace = self._seconds_box("focus_loss_grace_seconds")
-        form.addRow("&Grace period:", self._grace)
+        self._field(body, "&Grace period:", self._grace)
         self._tip(self._grace, "How long you can be away before it counts.")
         layout.addStretch(1)
         return page
@@ -578,9 +575,8 @@ class SettingsWindow:
         body.addWidget(Reflow([test_voice, test_notice]))
 
         body = self._section(layout, "Timing")
-        form = self._form(body)
         self._cooldown = self._seconds_box("intervention_cooldown_seconds")
-        form.addRow("&Cooldown:", self._cooldown)
+        self._field(body, "&Cooldown:", self._cooldown, own_form=False)
         self._tip(
             self._cooldown,
             "Minimum time between messages. A distraction that starts during the cooldown "
@@ -598,7 +594,7 @@ class SettingsWindow:
         self._every_label = every
         every.setBuddy(self._interval)
         interval = Reflow([every, self._interval], fit="minimum", vertical="fill")
-        form.addRow(Reflow([self._reminders, interval]))
+        body.addWidget(Reflow([self._reminders, interval]))
         self._escalation = WrapCheckBox("&Escalate after repeated distractions")
         self._tip(
             self._escalation,
@@ -606,7 +602,7 @@ class SettingsWindow:
             "been. Never changes the personality.",
         )
         self._escalation.toggled.connect(lambda on: self._set(escalation=on))
-        form.addRow(self._escalation)
+        body.addWidget(self._escalation)
         layout.addStretch(1)
         return page
 
@@ -970,16 +966,29 @@ class SettingsWindow:
         """A bold heading followed by the section's controls (no group-box padding)."""
         return _layout_section(layout, title, self._heading_font, first=first, stretch=stretch)
 
-    def _form(self, body: QVBoxLayout) -> QFormLayout:
-        form = QFormLayout()
-        form.setHorizontalSpacing(SPACING * 2)
-        form.setVerticalSpacing(SPACING)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
-        # A field moves below its label when the two don't fit side by side.
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        body.addLayout(form)
-        return form
+    def _field(
+        self, body: QVBoxLayout, text: str, field: QWidget, *, own_form: bool = True
+    ) -> QLabel:
+        """A labelled field: side by side while both fit, else the field below its label.
+
+        Not a QFormLayout: it gives a label its one-line width even where that's
+        wider than the page (Windows CI, large text), so the label was cut off.
+        """
+        label = QLabel(text)
+        label.setWordWrap(True)  # never wider than its longest word
+        label.setBuddy(field)  # the shortcut and the screen-reader name
+        row = Reflow([label, field], spacing=SPACING * 2)
+        # Placed as the platform places a form of its own (centred on macOS, left
+        # elsewhere); a row among full-width rows stays left, as it was in the form.
+        style = self._dialog.style()
+        hint = (
+            style.styleHint(QStyle.StyleHint.SH_FormLayoutFormAlignment)
+            if style is not None and own_form
+            else 0
+        )
+        horizontal = Qt.AlignmentFlag(hint) & Qt.AlignmentFlag.AlignHorizontal_Mask
+        body.addWidget(row, 0, horizontal or Qt.AlignmentFlag.AlignLeft)
+        return label
 
     def _note(self, text: str, details: str | None = None, *, indent: bool = False) -> QLabel:
         """A short description in the secondary (slightly smaller) font."""
@@ -1031,14 +1040,6 @@ class SettingsWindow:
 
     def _scroll(self, page: QWidget) -> QWidget:
         """A vertically scrolling tab with a "More below" button while content is clipped."""
-        # Form labels wrap too (QFormLayout makes them), so none is wider than its
-        # longest word with large text.
-        for form in page.findChildren(QFormLayout):
-            for row in range(form.rowCount()):
-                item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
-                label = item.widget() if item is not None else None
-                if isinstance(label, QLabel):
-                    label.setWordWrap(True)
         container, more = scroll_with_more(
             page, self._note_font, "More settings below. Click or scroll to see them."
         )
