@@ -40,4 +40,27 @@ jobs:
       - name: Pytest on main's code, traced
         working-directory: old
         shell: bash
+        env:
+          TRACE_FILE: ${{ runner.temp }}/trace.log
         run: PYTHONPATH="$GITHUB_WORKSPACE/branch/tools/ci" python -X faulthandler -m pytest -v -p trace_chrome_crash
+      - name: Trace of the last call (the crash, if any)
+        if: always()
+        shell: bash
+        env:
+          TRACE_FILE: ${{ runner.temp }}/trace.log
+        run: |
+          python - <<'PY'
+          import os, re
+          lines = open(os.environ["TRACE_FILE"], encoding="utf-8").read().splitlines()
+          print(len(lines), "trace lines")
+          for line in lines:
+              if line.startswith("[squeezed]"):
+                  print(line)
+          start = max(i for i, l in enumerate(lines) if l.startswith("== call"))
+          last = lines[start:]
+          print("\n".join(last[:1] + last[-12:]))
+          step = re.match(r"\d+#(\d+) ", last[-1])
+          if step:
+              number = step.group(1)
+              print("LAST OPERATION ON:", [l for l in last if l.startswith(f"#{number} ")])
+          PY
