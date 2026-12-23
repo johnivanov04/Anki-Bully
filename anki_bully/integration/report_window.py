@@ -400,11 +400,9 @@ class ReportWindow:
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         export = QPushButton("E&xport CSV…")
-        export.setAutoDefault(False)
         set_tip(export, "Save every recorded session of this profile as a CSV file.")
         export.clicked.connect(lambda _checked=False: self._export())
         settings = QPushButton("&Settings…")
-        settings.setAutoDefault(False)
         set_tip(settings, "Turn analytics on or off, delete data, or reset learned timings.")
         settings.clicked.connect(lambda _checked=False: self._hooks.open_settings())
         buttons.addButton(export, QDialogButtonBox.ButtonRole.ActionRole)
@@ -413,12 +411,11 @@ class ReportWindow:
         close = buttons.button(QDialogButtonBox.StandardButton.Close)
         if close is not None:
             close.clicked.connect(lambda _checked=False: dialog.reject())
-        # Never findChildren(QPushButton): PyQt filters a dialog's children by their
+        # The page's own button (Open Settings) is a WrapPushButton, which never
+        # takes Enter; the box's buttons keep Qt's defaults (Enter closes). Never
+        # findChildren(QPushButton): PyQt filters a dialog's children by their
         # Python wrappers, and a stale one (an object Qt deleted, its address
         # reused) passes for a button (Windows CI crashed on exactly that).
-        for push in buttons.buttons():
-            if isinstance(push, QPushButton):
-                push.setAutoDefault(False)
         self._export_button = export
         layout.addWidget(buttons)
 

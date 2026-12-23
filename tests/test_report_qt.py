@@ -326,19 +326,23 @@ def test_export_writes_through_the_add_on(
     assert len(source.exported) == 1, "cancelled"
 
 
-def test_no_button_takes_enter_and_the_page_is_known(window: ReportWindow) -> None:
-    """No push button becomes the default (set on each button, never by searching the
-    dialog), and the window keeps its scroll area rather than looking it up."""
-    box = window.dialog.findChild(qt.QDialogButtonBox)
-    assert box is not None
-    pushes = [p for p in box.buttons() if isinstance(p, qt.QPushButton)]
-    pushes += [
+def test_enter_closes_and_the_page_is_known(window: ReportWindow) -> None:
+    """Buttons in the page never take Enter; the button box keeps Qt's defaults, so
+    Enter closes the report, as it always has. The window keeps its scroll area
+    rather than looking it up (a child search can return a stale wrapper)."""
+    page_buttons = [
         w
         for w in qt_layout.laid_out(_area(window).widget(), hidden=True)
         if isinstance(w, qt.QPushButton)
     ]
-    assert len(pushes) >= 4  # Export CSV, Settings, Close, Open Settings
-    assert [p.text() for p in pushes if p.autoDefault() or p.isDefault()] == []
+    assert page_buttons  # Open Settings (in the empty state)
+    assert not any(p.autoDefault() for p in page_buttons)
+    box = window.dialog.findChild(qt.QDialogButtonBox)
+    assert box is not None
+    close = box.button(qt.QDialogButtonBox.StandardButton.Close)
+    assert close is not None
+    assert close.autoDefault()
+    del close
     assert window._area is _area(window)
 
 
