@@ -27,7 +27,7 @@ jobs:
           path: branch
       - uses: actions/checkout@v4
         with:
-          ref: 5025601
+          ref: 50256014c85d7fe845310476c862f3c3c1129b3f
           path: old
       - uses: actions/setup-python@v5
         with:
