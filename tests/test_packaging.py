@@ -7,6 +7,7 @@ import json
 import re
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -394,3 +395,146 @@ def test_check_rejects_unapproved_audio_in_an_archive(tmp_path: Path, name: str)
     archive = _zip(tmp_path / "x.ankiaddon", {**GOOD_ENTRIES, name: b"OggS"})
     with pytest.raises(PackageError, match=r"voice|audio|unexpected"):
         check_archive(archive)
+
+
+# -- Phase 5.2C: what the release gate rejects ---------------------------------------------------
+
+GENERATION_FILES = (
+    ".venv/lib/python3.11/site-packages/torch/__init__.py",
+    "site-packages/chatterbox/tts_turbo.py",
+    "voice-lab/generate.py",
+    "hf-cache/hub/models--ResembleAI--chatterbox-turbo/snapshots/x/t3.py",
+    "model.safetensors",
+    "t3_turbo.pt",
+    "s3gen.bin",
+    "tokenizer.onnx",
+    "voices/natural/conds.pt",
+)
+
+
+def test_generation_tooling_and_model_weights_are_never_packaged(tmp_path: Path) -> None:
+    """Python files count only as the add-on's own modules (top level, core/, integration/):
+    a virtual environment, model cache or generator inside the folder never ships."""
+    from tools.package_addon import build, package_files
+
+    addon = _fake_addon(tmp_path)
+    for name in GENERATION_FILES:
+        (addon / name).parent.mkdir(parents=True, exist_ok=True)
+        (addon / name).write_text("x = 1\n")
+    names = {p.as_posix() for p in package_files(addon)}
+    assert names.isdisjoint(GENERATION_FILES)
+    build(tmp_path / "out.ankiaddon", addon, None)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".venv/lib/site-packages/torch/__init__.py",
+        "site-packages/perth/__init__.py",
+        "voice-lab/generate.py",
+        "model.safetensors",
+        "voices/natural/t3_turbo.pt",
+    ],
+)
+def test_check_rejects_generation_files_in_an_archive(tmp_path: Path, name: str) -> None:
+    from tools.package_addon import PackageError, check_archive
+
+    archive = _zip(tmp_path / "x.ankiaddon", {**GOOD_ENTRIES, name: b"x = 1\n"})
+    with pytest.raises(PackageError, match=r"unexpected|voice"):
+        check_archive(archive)
+
+
+def _approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    from tools import package_addon
+
+    monkeypatch.setattr(package_addon, "APPROVED_VOICES", frozenset({"natural"}))
+    addon = _with_voice(tmp_path, "approved")
+    (addon / "stray.mp3").unlink()
+    folder = addon / "voices" / "natural"
+    assert package_addon.approved_voice_files(addon, "natural") is not None, "valid to start"
+    return addon, folder
+
+
+def _rewrite_index(folder: Path, change: Any) -> None:
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    change(index)
+    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ("stale text", "stale"),
+        ("other personality", "stale"),
+        ("duplicate entry", "stale"),
+        ("no checksum", "stale"),
+        ("wrong checksum", "doesn't match"),
+        ("missing clip", "doesn't match"),
+        ("symlinked clip", "doesn't match"),
+        ("unlisted recording", "doesn't list"),
+        ("unlisted folder", "doesn't list"),
+        ("symlinked index", "symlink"),
+        ("unreadable index json", "invalid index"),
+    ],
+)
+def test_an_approved_voice_that_isnt_exactly_its_index_fails_the_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, message: str
+) -> None:
+    """Once a voice is approved, anything off between the folder, its index and the
+    message library stops the build: it is never silently packaged or left out."""
+    from tools import package_addon
+
+    addon, folder = _approved(tmp_path, monkeypatch)
+    clip = next(p for p in folder.iterdir() if p.suffix == ".wav")
+    if damage == "stale text":
+        _rewrite_index(folder, lambda i: i["clips"][0].update(text="An older wording."))
+    elif damage == "other personality":
+        _rewrite_index(folder, lambda i: i["clips"][0].update(personality="strict"))
+    elif damage == "duplicate entry":
+        _rewrite_index(folder, lambda i: i["clips"].append(dict(i["clips"][0])))
+    elif damage == "no checksum":
+        _rewrite_index(folder, lambda i: i["clips"][0].pop("sha256"))
+    elif damage == "wrong checksum":
+        _rewrite_index(folder, lambda i: i["clips"][0].update(sha256="0" * 64))
+    elif damage == "missing clip":
+        clip.unlink()
+    elif damage == "symlinked clip":
+        outside = tmp_path / "outside.wav"
+        outside.write_bytes(clip.read_bytes())
+        clip.unlink()
+        try:
+            clip.symlink_to(outside)
+        except OSError:  # pragma: no cover - Windows without symlink rights
+            pytest.skip("symlinks unavailable")
+    elif damage == "unlisted recording":
+        (folder / "0123456789abcdef0123.ogg").write_bytes(b"OggS")
+    elif damage == "unlisted folder":
+        (folder / "takes").mkdir()
+    elif damage == "symlinked index":
+        outside = tmp_path / "index.json"
+        outside.write_bytes((folder / "index.json").read_bytes())
+        (folder / "index.json").unlink()
+        try:
+            (folder / "index.json").symlink_to(outside)
+        except OSError:  # pragma: no cover - Windows without symlink rights
+            pytest.skip("symlinks unavailable")
+    else:
+        (folder / "index.json").write_text('{"status": "approved", "format": 99}')
+    with pytest.raises(package_addon.PackageError, match=message):
+        package_addon.package_files(addon)
+    with pytest.raises(package_addon.PackageError):
+        package_addon.build(tmp_path / "out.ankiaddon", addon, None)
+    assert not (tmp_path / "out.ankiaddon").exists()
+
+
+def test_without_any_voice_folder_the_package_is_complete(tmp_path: Path) -> None:
+    """A clean install has no recordings at all, and nothing about voices is needed."""
+    from tools.package_addon import build, check_archive, left_out_voices, package_files
+
+    addon = _fake_addon(tmp_path)
+    assert not (addon / "voices").exists()
+    assert left_out_voices(addon) == []
+    assert not [p for p in package_files(addon) if p.parts[0] == "voices"]
+    target = tmp_path / "out.ankiaddon"
+    build(target, addon, None)
+    assert check_archive(target)

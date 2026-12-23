@@ -1,0 +1,72 @@
+{
+ "05752efbca469bf8a9c9": {
+  "script": "Still with me? [chuckle] Your next card is ready... when you are.",
+  "line": "Still with me? Your next card is ready when you are.",
+  "personality": "friendly"
+ },
+ "bc1f911ed0f3f271d973": {
+  "script": "Stuck on this one? It's okay... to give your best guess, and move on.",
+  "line": "Stuck on this one? It's okay to give your best guess and move on.",
+  "personality": "friendly"
+ },
+ "1f7089e43db1d4d4a3b0": {
+  "script": "[chuckle] Hope that detour was important! Your deck is still here.",
+  "line": "Hope that detour was important! Your deck is still here.",
+  "personality": "friendly"
+ },
+ "b52a842c6f54afeb27bb": {
+  "script": "[whispering] Psst... your review session is still open in Anki.",
+  "line": "Psst, your review session is still open in Anki.",
+  "personality": "friendly"
+ },
+ "fc3716ab0a750434c1b2": {
+  "script": "We're at three distractions this session. [sigh] Deep breath... one card at a time.",
+  "line": "We're at 3 distractions this session. Deep breath, one card at a time.",
+  "personality": "friendly"
+ },
+ "ffdf3b32f9f21539ff1e": {
+  "script": "[clear throat] You've stalled. Next card. Now.",
+  "line": "You've stalled. Next card, now.",
+  "personality": "strict"
+ },
+ "e9d17be8c2746a8418da": {
+  "script": "This is a review session. Not a waiting room.",
+  "line": "This is a review session, not a waiting room.",
+  "personality": "strict"
+ },
+ "e54b6e721777da65150b": {
+  "script": "Whatever you switched to... can wait. Your session can't.",
+  "line": "Whatever you switched to can wait. Your session can't.",
+  "personality": "strict"
+ },
+ "dd0fddc8d9ec684a14ae": {
+  "script": "[sigh] Still not back in Anki. That's enough.",
+  "line": "Still not back in Anki. That's enough.",
+  "personality": "strict"
+ },
+ "21c948a756544f2a8180": {
+  "script": "[sarcastic] Wow. [chuckle] Truly elite levels of doing... absolutely nothing.",
+  "line": "Wow. Truly elite levels of doing absolutely nothing.",
+  "personality": "ruthless"
+ },
+ "e16066ef913b76080f7d": {
+  "script": "[sarcastic] Your attention span called. It wants a refund. [laugh]",
+  "line": "Your attention span called. It wants a refund.",
+  "personality": "ruthless"
+ },
+ "60612df4aba885a43986": {
+  "script": "You switched away from Anki. [gasp] Shocking. [sarcastic] Nobody saw that coming.",
+  "line": "You switched away from Anki. Shocking. Nobody saw that coming.",
+  "personality": "ruthless"
+ },
+ "2e619ca3ec4172879241": {
+  "script": "[groan] Less thinking about studying... more actual fucking studying.",
+  "line": "Less thinking about studying, more actual fucking studying.",
+  "personality": "ruthless"
+ },
+ "905c108588bee830aefa": {
+  "script": "[sarcastic] Hello again. Still doing absolutely nothing, I see. [sigh]",
+  "line": "Hello again. Still doing absolutely nothing, I see.",
+  "personality": "ruthless"
+ }
+}

@@ -304,12 +304,50 @@ def offscreen_styles() -> list[str]:
 
 def rearranged(page: QWidget) -> list[str]:
     """Rows stacked or check boxes wrapped, because the page is too narrow for them."""
-    found = [f"stacked {i}" for i, row in enumerate(page.findChildren(Reflow)) if row.stacked]
+    rows = [w for w in laid_out(page, hidden=True) if isinstance(w, Reflow)]
+    found = [f"stacked {i}" for i, row in enumerate(rows) if row.stacked]
     found += [
         f"wrapped {box.text()!r}"
-        for box in page.findChildren(WrapCheckBox)
-        if box.isVisibleTo(page) and not box._native()  # not drawn as a plain check box
+        for box in laid_out(page)  # visible ones
+        if isinstance(box, WrapCheckBox) and not box._native()  # not a plain check box
     ]
+    return found
+
+
+# -- Finding a window's parts without searching its children ------------------------------------
+# The windows keep references to what they created; tests use those and the layouts,
+# never findChild/findChildren (see laid_out).
+
+
+def scroll_areas(window: Any) -> list[QScrollArea]:
+    """The settings window's tab pages, or the report's single page."""
+    areas = getattr(window, "_scroll_areas", None)
+    return list(areas) if areas is not None else [window._area]
+
+
+def pages(window: Any) -> list[QWidget]:
+    """The widgets inside :func:`scroll_areas` (the add-on's own pages)."""
+    found = []
+    for area in scroll_areas(window):
+        page = area.widget()
+        assert page is not None
+        found.append(page)
+    return found
+
+
+def button_box(window: Any) -> QDialogButtonBox:
+    """The window's button box (the add-on creates it and places it in the dialog)."""
+    boxes = [w for w in laid_out(window.dialog, hidden=True) if isinstance(w, QDialogButtonBox)]
+    assert len(boxes) == 1, boxes
+    return boxes[0]
+
+
+def all_widgets(window: Any) -> list[QWidget]:
+    """Everything the add-on placed in a window, hidden or not: the dialog's own rows
+    (the switch, banners, buttons) and every page's contents."""
+    found = laid_out(window.dialog, hidden=True)
+    for page in pages(window):
+        found += laid_out(page, hidden=True)
     return found
 
 
@@ -351,7 +389,13 @@ def stale_wrappers(root: object, limit: int = 50_000) -> list[str]:
 
 
 def mistyped_children(root: QWidget) -> list[str]:
-    """Objects whose Python wrapper claims a Qt class they aren't (the crash itself)."""
+    """Objects whose Python wrapper claims a Qt class they aren't (the crash itself).
+
+    The one deliberate ``findChildren`` in the tests: it is the detector, so it has to
+    see every child. It only calls ``QObject`` methods (``inherits``, ``metaObject``),
+    which are safe on any wrapper of a live object, whatever class the wrapper claims;
+    the crashes came from calling a ``QWidget`` method on a wrapper of a layout.
+    """
     from aqt.qt import QObject
 
     wrong = []
@@ -371,7 +415,7 @@ def open_use_and_close(app: Any, window: Any, *, settle_after: bool = True) -> N
     for width in (window.dialog.minimumWidth(), 900, window.dialog.minimumWidth()):
         window.dialog.resize(width, 600)  # resize events run Python code in the windows
         app.processEvents()
-    for area in window.dialog.findChildren(QScrollArea):
+    for area in scroll_areas(window):
         clipped(area)
         area.verticalScrollBar()
     window.close()

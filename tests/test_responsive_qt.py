@@ -88,9 +88,7 @@ def _report(state: str) -> ReportWindow:
 
 
 def _report_area(win: ReportWindow) -> Any:
-    area = win.dialog.findChild(qt.QScrollArea)
-    assert area is not None
-    return area
+    return win._area
 
 
 def _page_fits(area: Any, where: object) -> None:
@@ -222,11 +220,11 @@ def test_ordinary_text_keeps_the_compact_layout_when_there_is_room(app: Any, sto
         for index, area in _settings_tabs(app, win):
             assert qt_layout.rearranged(area.widget()) == [], index
             assert qt_layout.wrapped_controls(area.widget()) == [], index
-        for window in (win.dialog, report.dialog):
-            box = window.findChild(qt.QDialogButtonBox)
-            assert box is not None
+        for holder in (win, report):
+            box = qt_layout.button_box(holder)
             assert box.orientation() == qt.Qt.Orientation.Horizontal
-            assert window.minimumHeight() <= qt_layout.screen_height_limit(window)
+            dialog = holder.dialog
+            assert dialog.minimumHeight() <= qt_layout.screen_height_limit(dialog)
     finally:
         win.close()
         report.close()
@@ -250,8 +248,7 @@ def test_pages_use_controls_that_wrap(app: Any, store: Store) -> None:
         win.show()
         try:
             allowed = {id(tile.value) for tile in getattr(win, "_tiles", [])}
-            for area in win.dialog.findChildren(qt.QScrollArea):
-                page = area.widget()
+            for page in qt_layout.pages(win):
                 for widget in qt_layout.laid_out(page, hidden=True):
                     name = qt_layout._label(widget)
                     assert type(widget) not in plain, name

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review: {{title}}</title>
+<style>
+ :root { color-scheme: light dark; font: 15px/1.45 system-ui, sans-serif; }
+ body { max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; }
+ header { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+ .line { border-top: 1px solid #8884; padding: .8rem 0; }
+ .line.approved { border-left: 4px solid #2a8; padding-left: .6rem; }
+ .line.rejected { border-left: 4px solid #c44; padding-left: .6rem; }
+ .take { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .3rem 0; }
+ .meta, .script { color: #888; font-size: .9em; }
+ .problem { color: #c44; font-size: .9em; }
+ textarea { width: 100%; min-height: 2.2em; }
+</style></head><body>
+<header><h1>Review: {{title}}</h1>
+ <select id="tone" aria-label="Personality"><option value="">All personalities</option>
+  <option>friendly</option><option>strict</option><option>ruthless</option></select>
+ <select id="show" aria-label="Show"><option value="">All lines</option>
+  <option value="todo">Not reviewed</option><option value="approved">Approved</option>
+  <option value="rejected">Rejected</option></select>
+ <button id="export">Export decisions</button> <span id="count"></span></header>
+<p class="meta">Approve one take per line, or reject the line to have it re-recorded.
+Decisions stay in this browser until you export them; then run
+<code>python tools/voices/production.py apply-reviews FILE</code>.
+Approvals of takes with problems are refused.</p>
+<main id="lines"></main>
+<script>
+const LINES = {{data}};
+const STORE = "anki-bully-review:" + document.title;
+const saved = JSON.parse(localStorage.getItem(STORE) || "{}");
+for (const l of LINES) if (!saved[l.key] && l.review && l.review.verdict) saved[l.key] = l.review;
+function current(l) {
+  const d = saved[l.key];
+  return d && (d.verdict === "rejected" || l.takes.some(t => t.sha256 === d.sha256)) ? d : null;
+}
+function decide(l, take, verdict) {
+  const note = document.getElementById("note-" + l.key).value;
+  saved[l.key] = {take: take ? take.take : null, sha256: take ? take.sha256 : null,
+                  verdict, note};
+  if (verdict === "rejected" && l.takes[0]) {
+    saved[l.key].take = l.takes[0].take; saved[l.key].sha256 = l.takes[0].sha256;
+  }
+  localStorage.setItem(STORE, JSON.stringify(saved)); render();
+}
+function render() {
+  const tone = document.getElementById("tone").value, show = document.getElementById("show").value;
+  const main = document.getElementById("lines"); main.textContent = "";
+  let done = 0;
+  for (const l of LINES) {
+    const d = current(l); if (d) done++;
+    const state = d ? d.verdict : "todo";
+    if ((tone && l.personality !== tone) || (show && state !== show)) continue;
+    const div = document.createElement("section"); div.className = "line " + state;
+    const h = document.createElement("div"); h.textContent = l.text; div.append(h);
+    const m = document.createElement("div"); m.className = "meta";
+    m.textContent = l.personality + " · " + l.key + (d ? " · " + d.verdict + (d.verdict === "approved" ? " (" + d.take + ")" : "") : "");
+    div.append(m);
+    if (!l.takes.length) { const p = document.createElement("div"); p.className = "problem"; p.textContent = "Not recorded yet."; div.append(p); }
+    for (const t of l.takes) {
+      const row = document.createElement("div"); row.className = "take";
+      const label = document.createElement("strong"); label.textContent = t.take; row.append(label);
+      const audio = document.createElement("audio"); audio.controls = true; audio.preload = "none"; audio.src = t.src; row.append(audio);
+      const ok = document.createElement("button"); ok.textContent = "Approve " + t.take;
+      ok.disabled = t.problems.length > 0; ok.onclick = () => decide(l, t, "approved"); row.append(ok);
+      div.append(row);
+      const s = document.createElement("div"); s.className = "script"; s.textContent = "Script: " + t.script + "  ·  Heard: " + t.transcript; div.append(s);
+      for (const p of t.problems) { const e = document.createElement("div"); e.className = "problem"; e.textContent = "⚠ " + p; div.append(e); }
+    }
+    const note = document.createElement("textarea"); note.id = "note-" + l.key; note.placeholder = "Note (optional)";
+    note.setAttribute("aria-label", "Note for " + l.key); note.value = d ? (d.note || "") : ""; div.append(note);
+    const no = document.createElement("button"); no.textContent = "Reject (re-record)"; no.disabled = !l.takes.length;
+    no.onclick = () => decide(l, null, "rejected"); div.append(no);
+    main.append(div);
+  }
+  document.getElementById("count").textContent = done + " of " + LINES.length + " reviewed";
+}
+document.getElementById("tone").onchange = render;
+document.getElementById("show").onchange = render;
+document.getElementById("export").onclick = () => {
+  const out = {}; for (const l of LINES) { const d = current(l); if (d) out[l.key] = d; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], {type: "application/json"}));
+  a.download = "reviews.json"; a.click();
+};
+render();
+</script></body></html>

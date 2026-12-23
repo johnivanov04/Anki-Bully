@@ -1,4 +1,4 @@
-# Natural voice (Phase 5.2B)
+# Natural voice (Phases 5.2B and 5.2C)
 
 **Status:** playback infrastructure and private development integration.
 **No natural-voice recordings are distributed.** Redistribution of the
@@ -38,7 +38,19 @@ system voice.
   unavailable and the system voice is used.
 - **Busy until** the player reports the end of the clip (`EndOfMedia`), an
   error, or a deadline passes: the clip's length plus 3 s. A clip whose end
-  was never reported is stopped explicitly before anything else plays.
+  was never reported is stopped at its deadline (before the message's next
+  part, or anything else, can play), and a system utterance whose end was
+  never confirmed is stopped before a recording starts.
+- **Late deadlines are ignored.** Each deadline timer carries its clip's
+  number. Anki's `mw.progress.timer` retries a single-shot timer that fires
+  while a progress window is open, and stopping the timer can't cancel that
+  retry, so without the number a retried deadline could end a later clip
+  early (Phase 5.2C).
+- **The current output device.** `QAudioOutput` stays on the device that was
+  the default when it was created (Qt 6.9-6.11 don't follow changes), so
+  headphones plugged in later were ignored. Each clip now selects the default
+  output at that moment (a default-constructed `QAudioDevice`, which Qt
+  resolves on the spot; no devices are listed), as Anki's card audio does.
 - **Signals are handled on the next event-loop turn**, never inside Qt's
   signal, and each carries the clip's generation so a late signal for an
   earlier clip is dropped. Stopping the player inside `errorOccurred`
@@ -50,7 +62,8 @@ system voice.
   `av_player` attribute the add-on touches is `current_player`). Before
   speaking, the existing check skips the voice while card audio plays; if
   card audio starts while Anki Bully is speaking (`av_player_did_begin_playing`),
-  the voice stops.
+  the voice stops and the rest of the message is dropped: nothing moves on to
+  an escalation part, and no later callback restarts it.
 - **Cleanup.** Speech stops at session end, profile close, break start,
   disabling, and when settings are saved during a review (the dispatcher is
   replaced). Before an add-on update the player is released so no recording
@@ -152,7 +165,13 @@ recording is packaged:
 2. its `index.json` says `"status": "approved"`.
 
 Then only the index and the clips it lists are packaged, each checked
-against its SHA-256 (a mismatch fails the build). Audio anywhere else is
+against its SHA-256 (a mismatch fails the build). An approved voice also
+fails the build if its index is a symlink, has entries for lines that are no
+longer in the message library (stale), duplicates or invalid entries, or if
+its folder holds anything the index doesn't list. Python files count only as
+the add-on's own modules (top level, `core/`, `integration/`), so a virtual
+environment, model cache or generator placed inside the folder never ships,
+and neither do model weights. Audio anywhere else is
 never packaged, and `--check` rejects an archive that contains audio or
 `voices/` entries of a voice that isn't approved. The existing allowlist and
 safeguards are unchanged.
@@ -175,9 +194,9 @@ granted.
 MIT-licensed add-on, speaker consent and the Ruthless lines):
 
 1. Keep a copy of the permission with the release records.
-2. Generate the full 228-line library offline (promote the voice lab to
-   `tools/voices/`), transcript-check every clip, and set the index status
-   to `approved`.
+2. Generate the full 228-line library offline with the production tooling
+   (below), review every line, and export it with `--status approved`
+   (refused until every line is approved).
 3. Add `natural` to `APPROVED_VOICES` and update the test that pins it.
 4. Remove `anki_bully/voices/` from `.gitignore` and commit the recordings.
 5. Add a third-party notice (model, voice, watermark) to the package and
@@ -199,6 +218,43 @@ voice**. Lines without a recording use the system voice.
 Automated tests never use real or AI-generated speech: they use generated
 sine tones and deliberately broken files (`tests/voice_fixtures.py`).
 
+## Producing the library (offline, Phase 5.2C)
+
+Prepared, not run: the full library isn't generated until permission is
+settled. Two steps, because the generator runs in the voice lab's own Python
+3.11 environment (Chatterbox Turbo, Whisper, Perth) and only the project's
+environment reads the message library:
+
+```bash
+python tools/voices/production.py plan --json voice-lab/production/jobs.json  # [--only KEY ...] [--personality strict] [--limit N]
+voice-lab/.venv/bin/python tools/voices/generate_library.py voice-lab/production/jobs.json
+python tools/voices/production.py page          # voice-lab/production/review.html
+python tools/voices/production.py apply-reviews ~/Downloads/reviews.json
+python tools/voices/production.py export        # into anki_bully/voices/natural, private-prototype
+python tools/voices/production.py verify
+python tools/voices/production.py rerecord KEY  # one line again, with new seeds
+```
+
+| Need | How |
+|---|---|
+| Deterministic message IDs | The recording key (`clip_key`: personality + exact text); an edited line is a new line |
+| Plain and expressive takes | `plain` is the on-screen text; `expressive` comes from `tools/voices/expressive.json` (14 scripts from the prototype), refused if it adds, drops or changes a word |
+| Transcript verification | Whisper (pinned) on every candidate; the closest of 3 seeds is kept; any difference blocks approval |
+| Loudness and clipping | −18 LUFS ± 1, true peak ≤ −1.5 dBTP (the lab's limiter), and no decoded sample at full scale |
+| Watermark | Perth detected in the master and in the distributed Ogg Opus file |
+| Checksums | SHA-256 of each take; export and `verify` re-check them |
+| Provenance | Model and revision, Whisper revision, library versions, device, seeds, settings, script, processing targets, tool commit, time |
+| Human review | The listening page: play both takes, approve one or reject; decisions are kept in the browser and exported, and apply only to the exact audio heard (its SHA-256) |
+| Re-recording one message | `rerecord KEY` drops its takes and review; the next attempt uses new seeds |
+| Resuming | The manifest is written atomically after every take; a new plan or run skips what's done |
+
+Everything it writes stays in `voice-lab/production/` (ignored by Git).
+Export writes only approved, clean takes of current lines. Even an approved
+export can't be packaged until the voice is added to `APPROVED_VOICES`.
+Checked on one prototype line (2 takes, 23 s on Apple Silicon MPS): both
+word-perfect, −18.1 LUFS, −1.5 dBTP, watermark present in both formats;
+resuming skipped them; a private export loaded as a valid index.
+
 ## Platform status
 
 | | macOS | Windows | Linux |
@@ -216,6 +272,21 @@ and reports its end on time (checked in the Linux container), just as
 system speech is silent there. The tests on device-less runners therefore
 prove decoding and playback state, never that anything is heard.
 
+**When macOS can't start audio output.** On the development Mac, macOS's
+audio server sometimes couldn't start output at all: `afplay` failed with
+"AudioQueueStart failed (-66681)", and Qt's player stayed in
+`PlayingState`, stuck short of the end, reporting nothing. (This was the
+"two intermittent failures" from earlier test runs.) Measured during such a
+stall: playing, stopping and releasing a clip each returned within 22 ms on
+the UI thread, so Anki doesn't freeze; the deadline frees the channel; and
+nothing is heard, from Anki Bully or from any other app. One side effect is
+outside the add-on's control: a process whose audio thread is stuck in
+CoreAudio took 40-160 s to exit, so quitting Anki during such a stall may be
+slow. The playback test now recognises this state, checks that stopping
+stays immediate, and reports it as a warning rather than claiming playback
+was verified.
+
 ## Manual checks
 
-See DEVELOPMENT.md, rows 94–104.
+See DEVELOPMENT.md, rows 94–112 (105–112: card audio with a scratch deck,
+and switching output devices).

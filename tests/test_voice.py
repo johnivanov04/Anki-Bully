@@ -577,6 +577,78 @@ def test_the_deadline_also_holds_without_the_timer(
     assert rig.player.stops >= 1
 
 
+def test_a_clip_past_its_deadline_is_stopped_before_system_speech(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The deadline is an assumption, not a report: the clip may still be audible, so it's
+    stopped before the system voice says the unrecorded escalation part."""
+    rig = Rig(monkeypatch, tmp_path)
+    beyond = ESCALATION_LINES[F][3][0].format(count=MAX_RECORDED_COUNT + 3)
+    rig.say(SpokenPart(HELLO, F), SpokenPart(beyond, F))
+    rig.clock.advance(2.0 + CLIP_END_MARGIN_SECONDS)
+    rig.timers.running[0].fire()  # EndOfMedia never came
+    assert rig.player.playing is None
+    assert rig.tts.spoken == [beyond]
+
+
+def test_a_late_deadline_for_an_earlier_clip_is_ignored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Anki retries a single-shot timer that fired during a progress window, and stopping
+    the timer can't cancel the retry: it must not end the clip playing by then."""
+    rig = Rig(monkeypatch, tmp_path)
+    rig.say(SpokenPart(HELLO, F), SpokenPart(ESCALATE_2, F))
+    first_deadline = rig.timers.running[0]
+    rig.player.finish()  # the escalation clip starts, with its own deadline
+    second = rig.player.playing
+    assert second is not None
+    assert second.name == f"{clip_key(F, ESCALATE_2)}.wav"
+    first_deadline.fire_late()
+    assert rig.player.playing == second, "the escalation clip isn't cut off"
+    assert rig.channel.is_speaking()
+    assert not rig.say(SpokenPart(SECRET, None)), "nothing starts over it"
+    rig.player.finish()
+    assert not rig.channel.is_speaking()
+
+
+def test_an_unconfirmed_system_utterance_is_stopped_before_a_recording(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An engine that never reports the end (as headless): when the estimate runs out it
+    may still be talking, so it's stopped before a recording plays."""
+    rig = Rig(monkeypatch, tmp_path)
+    FakeTextToSpeech.reports_state = False
+    assert rig.say(SpokenPart(SECRET, None))
+    rig.clock.advance(60.0)  # past any estimate; the fake engine is still "playing"
+    assert not rig.channel.is_speaking()
+    assert rig.say(SpokenPart(HELLO, F))
+    assert not rig.tts.playing
+    assert rig.player.playing is not None
+
+
+def test_card_audio_after_a_deadline_starts_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Card audio began after a clip's deadline passed but before the timer ran (a busy
+    UI): the channel stops, and never moves on to the message's next part."""
+    rig = Rig(monkeypatch, tmp_path)
+    beyond = ESCALATION_LINES[F][3][0].format(count=MAX_RECORDED_COUNT + 3)
+    rig.say(SpokenPart(HELLO, F), SpokenPart(ESCALATE_2, F))
+    rig.clock.advance(2.0 + CLIP_END_MARGIN_SECONDS)
+    rig.channel.on_card_audio_started()
+    assert [p.name for p, _v in rig.player.played] == [f"{clip_key(F, HELLO)}.wav"]
+    assert rig.player.playing is None
+    assert not rig.channel.is_speaking()
+    rig.say(SpokenPart(HELLO, F), SpokenPart(beyond, F))
+    rig.clock.advance(2.0 + CLIP_END_MARGIN_SECONDS)
+    rig.channel.on_card_audio_started()
+    assert FakeTextToSpeech.instances == [] or rig.tts.spoken == []
+    for timer in rig.timers.timers:
+        timer.fire_late()  # stale deadlines, even retried, restart nothing
+    assert rig.player.playing is None
+    assert FakeTextToSpeech.instances == [] or rig.tts.spoken == []
+
+
 def test_stop_with_a_tag_only_stops_that_message(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

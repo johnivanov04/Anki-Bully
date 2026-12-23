@@ -60,8 +60,10 @@ Run all four before reporting work as done.
   to `mw.addonManager` APIs.
 - Import Qt only via `from aqt.qt import ...`, never from `PyQt6` directly.
   Sole exceptions (`aqt.qt` re-exports neither): `PyQt6.QtTextToSpeech` in
-  `integration/delivery.py`, and `PyQt6.QtMultimedia` (only `QMediaPlayer`
-  and `QAudioOutput`; a test forbids capture classes) in
+  `integration/delivery.py`, and `PyQt6.QtMultimedia` (only `QMediaPlayer`,
+  `QAudioOutput` and a default-constructed `QAudioDevice`, meaning "the
+  current default output"; a test forbids capture and device-listing
+  classes) in
   `integration/voice.py`. Both are imported lazily and treated as
   unavailable on `ImportError`.
 - No third-party runtime dependencies. Anki bundles everything the add-on can
@@ -170,7 +172,10 @@ Run all four before reporting work as done.
   violation: a `QScrollBar` wrapper on what was by then a `QBoxLayout`). Keep
   references to the widgets you create (`scroll_with_more` returns its
   scroll area), use `QDialogButtonBox.buttons()` for a box's buttons. Tests
-  walk layouts (`tests/qt_layout.laid_out`), never `findChildren(QWidget)`.
+  don't search either (a test enforces it): they use the windows' references
+  (`qt_layout.scroll_areas`, `button_box`, `all_widgets`) and walk layouts
+  (`qt_layout.laid_out`). The one exception is the detector
+  `qt_layout.mistyped_children`, which calls only `QObject` methods.
 - Saving settings goes through `addon.apply_config()`: unchanged → no-op;
   only non-tracking settings → `controller.replace_interventions()` (no
   session restart); `TRACKING_FIELDS` changed → reinstall with Phase 3.1
@@ -184,6 +189,21 @@ Run all four before reporting work as done.
 - Speech must never overlap: `QtSpeaker` stays busy until Qt reports
   completion or a conservative length estimate runs out, and explicitly
   stops an utterance whose end was never confirmed before the next.
+- Voice timing (Phase 5.2C): a clip past its deadline is stopped before
+  anything else plays; a system utterance whose end wasn't confirmed is
+  stopped before a recording (`QtSpeaker.stop_unconfirmed`); deadline
+  callbacks carry the clip's number (Anki retries a single-shot
+  `progress.timer` during a progress window and `stop()` can't cancel it);
+  card audio stops the channel without advancing to the next part; each clip
+  selects the current default output device. Test fakes record overlaps in
+  `FakeClipPlayer.overlaps` (checked after every test), because the add-on
+  catches exceptions from `play()`.
+- Recording production (offline, not run until permission): `tools/voices/
+  production.py` (stdlib only at import, so it runs in the voice lab's
+  Python 3.11) plans jobs, checks takes, applies reviews by SHA-256 and
+  exports; `tools/voices/generate_library.py` runs in `voice-lab/.venv`.
+  Outputs stay in `voice-lab/production/` (ignored). For intermittent test
+  failures use `tools/repeat_tests.py`, which keeps every run's full log.
 - Natural voice (Phase 5.2B, see `docs/VOICE.md`): every spoken message goes
   through the shared `VoiceChannel`; recordings are looked up by
   `core/voice.clip_key` (personality + exact text), so changed text never

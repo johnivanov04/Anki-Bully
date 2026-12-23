@@ -30,7 +30,11 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["-ra", "--strict-config", "--strict-markers"]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # A notice that the OS audio system couldn't start output (tests/test_voice_qt.py).
+    "default::tests.voice_fixtures.AudioOutputDidNotStart",
+]
 
 [tool.ruff]
 line-length = 100

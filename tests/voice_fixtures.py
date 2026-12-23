@@ -23,6 +23,11 @@ from anki_bully.core.messages import Personality
 from anki_bully.core.voice import build_index, clip_key
 
 
+class AudioOutputDidNotStart(UserWarning):
+    """The operating system never started audio output for a valid clip, so playing to
+    the end couldn't be verified on that run (shown in the test summary, never an error)."""
+
+
 def tone_wav(seconds: float = 0.2, frequency: float = 440.0, rate: int = 8000) -> bytes:
     """A mono 16-bit PCM sine tone."""
     frames = int(seconds * rate)

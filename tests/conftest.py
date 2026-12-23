@@ -45,5 +45,7 @@ def _isolated_local_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
     monkeypatch.setattr(addon, "_wall_clock", lambda: TEST_NOW)
     monkeypatch.setattr(addon, "_profile_data", None)
     monkeypatch.setattr(addon, "_report_window", None)
+    monkeypatch.setattr(fakes.FakeClipPlayer, "overlaps", [])
     yield
+    assert fakes.FakeClipPlayer.overlaps == [], "speech overlapped (the add-on caught it)"
     assert _snapshot(REPO_USER_FILES) == before, "a test wrote to the repository's user_files"

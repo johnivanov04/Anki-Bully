@@ -23,14 +23,21 @@ clear Anki's queue and interrupt card audio.
 
 **Busy until** the player reports the end of the clip, an error, or a
 deadline (the clip's length plus a margin) passes, whichever comes first.
-A clip whose end was never confirmed is stopped explicitly before anything
-else plays. Failures fall back to the system voice for the rest of the
-message; after :data:`MAX_CONSECUTIVE_FAILURES` failed clips in a row,
-recordings are switched off until the add-on reloads.
+A clip whose end was never confirmed is stopped at its deadline, and a
+system utterance whose end was never confirmed is stopped before a
+recording starts, so nothing plays over anything else. Each deadline timer
+carries its clip's number: Anki retries a single-shot timer that fires
+while a progress window is open, and stopping the timer can't cancel that
+retry, so a late deadline for an earlier clip is ignored.
+
+Failures fall back to the system voice for the rest of the message;
+after :data:`MAX_CONSECUTIVE_FAILURES` failed clips in a row, recordings
+are switched off until the add-on reloads.
 
 **Card audio first.** When Anki starts playing card audio
 (``av_player_did_begin_playing``, observed in :mod:`.addon`), anything this
-channel is saying stops. Anki's own audio is never touched.
+channel is saying stops, and the rest of the message is dropped (nothing
+moves on to its next part). Anki's own audio is never touched.
 
 Message text is never logged.
 """
@@ -81,6 +88,8 @@ class SystemSpeaker(Protocol):
     def speak(self, text: str, *, volume: float | None = None, tag: str = ...) -> bool: ...
 
     def stop(self, tag: str | None = None) -> None: ...
+
+    def stop_unconfirmed(self) -> None: ...
 
     def shutdown(self) -> None: ...
 
@@ -145,8 +154,8 @@ class VoiceChannel:
         self._steps: list[_Step] = []
         self._playing: _Step | None = None
         self._deadline: float | None = None
-        self._unconfirmed = False
-        """The last clip's end was assumed (deadline), not reported: stop it before the next."""
+        self._clip_number = 0
+        """Counts clips started; a deadline callback for an earlier clip is ignored."""
         self._timer: TimerHandle | None = None
         self._tag: str | None = None
         self._volume = 1.0
@@ -235,8 +244,12 @@ class VoiceChannel:
         self._system.stop(tag)
 
     def on_card_audio_started(self) -> None:
-        """Anki began playing card audio: stop talking (its audio is left alone)."""
-        if self.is_speaking():
+        """Anki began playing card audio: stop talking (its audio is left alone).
+
+        Doesn't ask :meth:`is_speaking`: a clip past its deadline would move on to
+        the message's next part first, starting audio only to stop it.
+        """
+        if self._playing is not None or self._system.is_speaking():
             self.stop()
             self._logger.info("Card audio started; stopped Anki Bully's voice.")
 
@@ -355,9 +368,8 @@ class VoiceChannel:
                 "that line uses the system voice."
             )
             return False
-        if self._unconfirmed:
-            player.stop()  # the previous clip's end was never reported
-            self._unconfirmed = False
+        # A system utterance whose end was never confirmed may still be audible.
+        self._system.stop_unconfirmed()
         try:
             player.play(path, self._volume)
         except Exception as exc:
@@ -367,14 +379,16 @@ class VoiceChannel:
             self._note_failure(segment.key)
             return False
         self._playing = step
+        self._clip_number += 1
         self._deadline = self._clock() + clip.seconds + CLIP_END_MARGIN_SECONDS
         self._start_deadline_timer(clip.seconds + CLIP_END_MARGIN_SECONDS)
         return True
 
     def _start_deadline_timer(self, seconds: float) -> None:
         self._cancel_timer()
+        callback = functools.partial(self._on_deadline_timer, self._clip_number)
         try:
-            self._timer = self._start_timer(round(seconds * 1000), self._on_deadline)
+            self._timer = self._start_timer(round(seconds * 1000), callback)
         except Exception as exc:
             # The deadline is still checked whenever the channel is asked if it's busy.
             self._logger.debug("Voice deadline timer failed (%s).", type(exc).__name__)
@@ -389,7 +403,7 @@ class VoiceChannel:
         if self._playing is None:
             return
         self._failures = 0
-        self._finish_clip(confirmed=True)
+        self._finish_clip()
         self._advance()
 
     def _on_clip_error(self, kind: str) -> None:
@@ -400,19 +414,21 @@ class VoiceChannel:
         assert isinstance(step.segment, PlayClip)
         self._logger.warning("Natural voice: a recording couldn't be played (%s).", kind)
         self._note_failure(step.segment.key)
-        self._finish_clip(confirmed=False)
-        if self._player is not None:
-            self._player.stop()
-        self._unconfirmed = False
+        self._finish_clip(stop=True)
         self._clear_sequence()
         self._system.speak(step.rest, volume=self._volume, tag=tag)
+
+    def _on_deadline_timer(self, clip_number: int) -> None:
+        if clip_number != self._clip_number:
+            return  # a late retry for an earlier clip (see the module docstring)
+        self._on_deadline()
 
     def _on_deadline(self) -> None:
         if self._playing is None:
             self._cancel_timer()
             return
-        self._logger.debug("Recording end not reported; treating it as finished.")
-        self._finish_clip(confirmed=False)
+        self._logger.debug("Recording end not reported; stopped it and treated it as finished.")
+        self._finish_clip(stop=True)  # it may still be audible: never play over it
         self._advance()
 
     def _note_failure(self, key: str) -> None:
@@ -426,18 +442,17 @@ class VoiceChannel:
                 self._failures,
             )
 
-    def _finish_clip(self, *, confirmed: bool) -> None:
+    def _finish_clip(self, *, stop: bool = False) -> None:
+        was_playing = self._playing is not None
         self._playing = None
         self._deadline = None
-        self._unconfirmed = not confirmed
         self._cancel_timer()
-
-    def _end_clip(self, *, stop: bool) -> None:
-        was_playing = self._playing is not None or self._unconfirmed
-        self._finish_clip(confirmed=True)
-        self._clear_sequence()
         if stop and was_playing and self._player is not None:
             self._player.stop()
+
+    def _end_clip(self, *, stop: bool) -> None:
+        self._finish_clip(stop=stop)
+        self._clear_sequence()
 
     def _clear_sequence(self) -> None:
         self._steps = []
@@ -467,6 +482,12 @@ class QtClipPlayer:
     bound methods and are disconnected first, so a late signal can't reach a
     released player.
 
+    ``QAudioOutput`` stays on the device that was the default when it was
+    created (Qt 6.9-6.11 don't follow changes), so each clip first selects the
+    *current* default output (a default-constructed ``QAudioDevice``; Qt
+    resolves it at that moment, and does nothing if it hasn't changed). Plugged-in
+    headphones are used, like Anki's own card audio. No devices are listed.
+
     Qt's signals are passed on to the channel on the *next* event-loop turn,
     never from inside the signal: the channel reacts by stopping the player or
     starting the next clip, and changing a ``QMediaPlayer``'s source while it
@@ -479,8 +500,9 @@ class QtClipPlayer:
         self, parent: Any, on_finished: Callable[[], None], on_error: Callable[[str], None]
     ) -> None:
         # Not re-exported by aqt.qt. Anki 25.07+ is PyQt6-only.
-        from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+        from PyQt6.QtMultimedia import QAudioDevice, QAudioOutput, QMediaPlayer
 
+        self._default_device: Any = QAudioDevice
         self._on_finished = on_finished
         self._on_error = on_error
         self._generation = 0
@@ -495,6 +517,7 @@ class QtClipPlayer:
         from aqt.qt import QUrl
 
         self._generation += 1
+        self._output.setDevice(self._default_device())  # the default output right now
         self._output.setVolume(volume)
         self._player.setSource(QUrl.fromLocalFile(str(path)))
         self._player.play()

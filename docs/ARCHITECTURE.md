@@ -663,8 +663,13 @@ window.
   `QBoxLayout`, and `isVisibleTo` on it was an access violation. So windows
   keep references to the widgets they create (`scroll_with_more` returns its
   scroll area), take a button box's buttons from `buttons()`, and set
-  `autoDefault` on each button when it's made. The layout tests walk layouts
-  (`tests/qt_layout.laid_out`), checking composite controls as a whole.
+  `autoDefault` on each button when it's made. The tests don't search either
+  (Phase 5.2C, enforced): a search also wraps Qt's internal objects, which is
+  how stale wrappers get made in the first place. They use the windows'
+  references (`qt_layout.scroll_areas`, `button_box`, `all_widgets`) and walk
+  layouts (`tests/qt_layout.laid_out`), checking composite controls as a
+  whole. The only exception is the detector `qt_layout.mistyped_children`,
+  which calls only `QObject` methods (safe on any wrapper of a live object).
 - **Scrolling:** tabs scroll only vertically. Whenever content is clipped, a
   "More below ↓" button appears at the bottom of the tab; it scrolls down a
   page and disappears at the end. macOS overlay scroll bars are otherwise

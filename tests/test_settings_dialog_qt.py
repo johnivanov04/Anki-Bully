@@ -309,23 +309,27 @@ def test_dependent_controls_follow_their_switches(window: SettingsWindow) -> Non
 def test_keyboard_access(window: SettingsWindow) -> None:
     tabs = [window._tabs.tabText(i) for i in range(window._tabs.count())]
     assert tabs == ["&Personality", "&Detection", "&Alerts", "Yo&ur data", "Pri&vacy"]
-    buttons = window.dialog.findChildren(qt.QDialogButtonBox)[0]
+    buttons = qt_layout.button_box(window)
     save = buttons.button(qt.QDialogButtonBox.StandardButton.Save)
     assert save is not None
     assert save.isDefault()
     # Enter means Save, whichever button has focus: no other push button becomes
     # the default when focused (set on each button, never by searching the dialog).
     pushes = [p for p in buttons.buttons() if isinstance(p, qt.QPushButton)]
-    for area in window.dialog.findChildren(qt.QScrollArea):
+    for page in qt_layout.pages(window):
         pushes += [
-            w
-            for w in qt_layout.laid_out(area.widget(), hidden=True)
-            if isinstance(w, qt.QPushButton)
+            w for w in qt_layout.laid_out(page, hidden=True) if isinstance(w, qt.QPushButton)
         ]
     assert len(pushes) > 10
     assert [p.text() for p in pushes if p.autoDefault()] == [save.text()]
-    for box in window.dialog.findChildren(qt.QCheckBox):
+    boxes = [w for w in qt_layout.all_widgets(window) if isinstance(w, qt.QCheckBox)]
+    assert len(boxes) > 10
+    for box in boxes:
         assert "&" in box.text(), box.text()
+
+
+def _labels(window: SettingsWindow) -> list[Any]:
+    return [w for w in qt_layout.all_widgets(window) if isinstance(w, qt.QLabel)]
 
 
 def test_closing_via_close_reports_once(window: SettingsWindow, store: Store) -> None:
@@ -372,7 +376,9 @@ def _scroll_areas(window: SettingsWindow) -> list[Any]:
     for i in range(window._tabs.count()):
         tab = window._tabs.widget(i)
         assert tab is not None
-        areas.append(tab.findChild(qt.QScrollArea))
+        area = window._scroll_areas[i]
+        assert tab.isAncestorOf(area), "one scrolling page per tab, in tab order"
+        areas.append(area)
     return areas
 
 
@@ -425,7 +431,7 @@ def test_tabs_use_the_native_style_with_a_gap_below_the_switch(
 
 def test_headings_are_bold_and_notes_secondary(window: SettingsWindow) -> None:
     base = window.dialog.font()
-    labels = window.dialog.findChildren(qt.QLabel)
+    labels = _labels(window)
     headings = [lbl for lbl in labels if lbl.accessibleName().endswith(" section")]
     assert {h.text() for h in headings} == {
         "Personality",
@@ -449,7 +455,7 @@ def test_headings_are_bold_and_notes_secondary(window: SettingsWindow) -> None:
 
 
 def test_adaptive_description_is_short_with_details_in_tooltip(window: SettingsWindow) -> None:
-    note_texts = [lbl.text() for lbl in window.dialog.findChildren(qt.QLabel)]
+    note_texts = [lbl.text() for lbl in _labels(window)]
     assert settings_dialog.ADAPTIVE_NOTE in note_texts
     assert not any("median" in text for text in note_texts), "algorithm not in visible text"
     assert "median" in window._adaptive.toolTip()
@@ -510,7 +516,7 @@ def test_custom_categories_show_counts(window: SettingsWindow) -> None:
 
 
 def test_privacy_tab_lists_every_point(window: SettingsWindow) -> None:
-    texts = {lbl.text() for lbl in window.dialog.findChildren(qt.QLabel)}
+    texts = {lbl.text() for lbl in _labels(window)}
     for title, body in PRIVACY_POINTS:
         assert title in texts
         assert body in texts
@@ -730,10 +736,13 @@ def test_labels_showing_outside_text_never_render_html(app: Any, store: Store) -
     store.raw = {**EVERY_OPTION, "personality": "<b>bold</b>"}
     win = _data_window(store, DataRecorder())
     try:
-        for label in (win._status, win._location, *win._load_banner.findChildren(qt.QLabel)):
+        banner = [w for w in qt_layout.laid_out(win._load_banner, hidden=True)]
+        banner_labels = [w for w in banner if isinstance(w, qt.QLabel)]
+        assert banner_labels
+        for label in (win._status, win._location, *banner_labels):
             if label.text():
                 assert label.textFormat() == qt.Qt.TextFormat.PlainText
-        assert "<b>bold</b>" in win._load_banner.findChildren(qt.QLabel)[-1].text()
+        assert "<b>bold</b>" in banner_labels[-1].text()
     finally:
         win.close()
 
@@ -996,7 +1005,7 @@ def test_a_destroyed_window_holds_no_qt_objects(app: Any, store: Store, kind: st
     window = SettingsWindow(None, _hooks(store)) if kind == "settings" else _report_window()
     import weakref
 
-    areas = [weakref.ref(area) for area in window.dialog.findChildren(qt.QScrollArea)]
+    areas = [weakref.ref(area) for area in qt_layout.scroll_areas(window)]
     assert areas
     qt_layout.open_use_and_close(app, window, settle_after=False)  # kept, like garbage
     app.processEvents()

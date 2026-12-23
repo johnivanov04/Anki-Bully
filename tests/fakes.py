@@ -73,6 +73,11 @@ class FakeTimer:
         assert not self.stopped, "a stopped QTimer never fires"
         self.callback()
 
+    def fire_late(self) -> None:
+        """Anki's retry: ``mw.progress.timer`` re-schedules a single-shot timer that
+        fires while a progress window is open, and ``stop()`` can't cancel that."""
+        self.callback()
+
 
 class FakeTimerFactory:
     def __init__(self) -> None:
@@ -372,7 +377,16 @@ class FakeTextToSpeech:
         self.volume = volume
 
     def say(self, text: str) -> None:
-        assert not self.playing, "the add-on must not overlap speech"
+        for problem, happened in (
+            ("the add-on must not overlap speech", self.playing),
+            (
+                "system speech must not overlap a recording",
+                any(p.playing for p in FakeClipPlayer.instances),
+            ),
+        ):
+            if happened:
+                FakeClipPlayer.overlaps.append(problem)
+                raise AssertionError(problem)
         self.spoken.append(text)
         self.playing = True
         self._set_state(FakeSpeechState.Speaking)
@@ -639,9 +653,12 @@ class FakeClipPlayer:
     """Stands in for ``QtClipPlayer`` (``QMediaPlayer``): ``playing`` is the ground truth.
 
     Starting a clip while one plays, or while system speech plays (``tts``), fails the test.
+    The add-on treats exceptions from ``play()`` as playback failures, so an overlap is
+    also recorded in ``overlaps``, which ``tests/conftest.py`` checks after every test.
     """
 
     instances: list[FakeClipPlayer] = []  # noqa: RUF012 (reset by make_player_factory)
+    overlaps: list[str] = []  # noqa: RUF012 (reset per test by tests/conftest.py)
 
     def __init__(
         self,
@@ -660,9 +677,14 @@ class FakeClipPlayer:
         FakeClipPlayer.instances.append(self)
 
     def play(self, path: Path, volume: float) -> None:
-        assert not self.shut_down, "played after shutdown"
-        assert self.playing is None, "the add-on must not overlap recordings"
-        assert not self._tts(), "a recording must not overlap system speech"
+        for problem, happened in (
+            ("played after shutdown", self.shut_down),
+            ("the add-on must not overlap recordings", self.playing is not None),
+            ("a recording must not overlap system speech", self._tts()),
+        ):
+            if happened:
+                FakeClipPlayer.overlaps.append(problem)
+                raise AssertionError(problem)
         if self.fail_play is not None:
             raise self.fail_play
         self.played.append((path, volume))

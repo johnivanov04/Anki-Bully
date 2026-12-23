@@ -214,6 +214,21 @@ class QtSpeaker:
         if self._engine is not None:
             self._engine.stop()
 
+    def stop_unconfirmed(self) -> None:
+        """Stop an utterance whose end was never confirmed (before a recording plays).
+
+        Its estimate has run out, but the engine never reported the end, so it
+        may still be audible. Does nothing while it's still busy or once it ended.
+        """
+        engine = self._engine
+        if engine is None or self._busy_until is None or self.is_speaking():
+            return
+        self._busy_until = None
+        self._started = False
+        self._tag = None
+        engine.stop()
+        self._logger.debug("Speech end not confirmed; stopped it before a recording.")
+
     def shutdown(self) -> None:
         engine, self._engine = self._engine, None
         self._unavailable_reason = None  # may be retried later

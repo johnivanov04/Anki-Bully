@@ -55,6 +55,11 @@ python3.13 -m venv /tmp/anki-26.9.4
 QT_QPA_PLATFORM=offscreen /tmp/anki-26.9.4/bin/python -m pytest
 ```
 
+For an intermittent failure, `python tools/repeat_tests.py 10 --python
+/tmp/anki-26.9.4/bin/python --logs /tmp/runs` runs the suite ten times,
+keeps every run's complete log and lists each failing test with how often
+it failed (crashes are reported, never retried).
+
 Use `tools/ci/anki-25.7.5.txt` for the oldest supported release. Without the
 constraints, pip picks the newest PyQt6 even for an old `aqt`, which isn't
 what that Anki release ships.
@@ -428,7 +433,7 @@ is stored; the rest need them on (Settings → Your data, then Save).
 Install the private recordings first (`python tools/voices/install_private_voice.py`),
 with the add-on folder symlinked into Anki, and restart Anki. Turn on
 **Read messages aloud** (Settings → Alerts). Rows 103–104 need a Windows or
-Linux machine.
+Linux machine; on Windows and Linux, also repeat 105–112.
 
 | # | Do this | Expect |
 |---|---|---|
@@ -443,6 +448,38 @@ Linux machine.
 | 102 | Rename one `.ogg` in `anki_bully/voices/natural`, then trigger that line (or **Test voice** until it comes up) | The system voice reads it; the log says a recording is missing or failed its integrity check. Restore the file and restart Anki. |
 | 103 | Windows: repeat 95, 96, 98 and 100 | Recordings play; card audio still wins. Note whether the first playback has a delay. |
 | 104 | Linux (PulseAudio or PipeWire): repeat 95, 96, 98 and 100; then on a system without `libpulse` | Recordings play. Without `libpulse`, the line says "Natural voice unavailable: Qt Multimedia isn't available in this Anki" and the system voice is used. |
+
+#### Card audio and output devices (Phase 5.2C)
+
+Use a **scratch profile**, never your real one: File → Switch Profile → Add
+→ "Bully audio test". In it, make two audio files with macOS's own voice
+(any MP3 or OGG also works):
+
+```bash
+say -o ~/Desktop/bully-long.m4a --file-format=m4af "$(printf 'This is card audio. %.0s' {1..12})"
+say -o ~/Desktop/bully-short.m4a --file-format=m4af "Short card audio."
+```
+
+Add a deck "Audio test" with three Basic notes, attaching files with the
+editor's paperclip: (A) front `bully-long`, (B) front `bully-short` then
+`bully-long` (two files, played in order), (C) no audio. Keep the deck's
+"Don't play audio automatically" off. In Anki Bully's settings: Natural
+voice, voice on at 50%, Friendly, fixed inactivity threshold 5 s (adaptive
+off), cooldown 10 s, escalation on. Install the private recordings first
+(`python tools/voices/install_private_voice.py`). Expected log lines are in
+Tools → Add-ons → Anki Bully → View Files → the add-on log (or Anki's
+debug console).
+
+| # | Do this | Expect |
+|---|---|---|
+| 105 | On card C, wait for a natural-voice message; while it plays, press Space to answer so card A (long audio) comes up | Anki Bully stops within a moment of the card audio starting; the card audio plays from its start, uninterrupted. Log: `Card audio started; stopped Anki Bully's voice.` |
+| 106 | On card A, let its long audio play and don't touch anything until an inactivity message is due | The notice appears, no voice at all while the card audio plays. Log: `voice skipped (card audio playing)`. The card audio isn't cut or restarted. |
+| 107 | Card B (two files): while its first file plays, nothing else; when a message comes on card C, press R on card B's next showing during the message | After Anki Bully stops, Anki still plays both of card B's files, in order (its queue is untouched). |
+| 108 | Get a second distraction in the session (escalation), and press R (replay card audio, on card A or B) while the *main* line plays | Both parts stop; the escalation line never plays afterwards, not even when the card audio ends. |
+| 109 | During a natural-voice message, open Tools → Check Media (a progress window) and close it | No second voice starts and the message isn't cut off later; at most the message ends early. |
+| 110 | During review with card A's audio playing, open Settings (Tools → Anki Bully → Settings…) → Alerts → **Test voice** | "Card audio is playing. Try again when it ends." Once it ends, Test voice plays; pressing R in the reviewer during the preview stops the preview. |
+| 111 | Start Anki with the speakers as output. Then connect headphones (or pick another output in Control Center → Sound) and press **Test voice** with the natural voice | The recording plays in the headphones, like card audio does. (Before Phase 5.2C it stayed on the speakers.) |
+| 112 | During a natural-voice message, unplug the headphones (or switch the output away) | Anki doesn't freeze; the message stops or goes silent and the channel is free again within the clip's length plus 3 s; the next message plays on the new output. |
 
 Remove the private recordings when you're done if you'll build a package
 from this folder (`--remove`); the build leaves them out anyway and says so.

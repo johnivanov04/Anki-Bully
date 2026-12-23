@@ -4,7 +4,7 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
-## Unreleased (Phase 5.2B, natural voice; version still 0.3.0)
+## Unreleased (Phases 5.2B and 5.2C, natural voice; version still 0.3.0)
 
 Not released. The recordings can't be distributed until Resemble AI confirms
 redistribution rights, so packages built now contain none and behave exactly
@@ -12,9 +12,20 @@ like 0.3.0 except for the new setting.
 
 ### Added
 
+- Phase 5.2C: offline recording-production tooling (`tools/voices/
+  production.py`, `generate_library.py`, `expressive.json`, a review page):
+  deterministic line IDs, plain and expressive takes, Whisper transcript
+  checks, loudness, clipping and watermark checks, checksums, provenance,
+  human approval bound to the exact audio, re-recording single lines, and
+  resumable generation. Not run for the library: permission is pending.
+- Phase 5.2C: `tools/repeat_tests.py` runs the suite repeatedly and keeps
+  every run's full log.
+
 - **Voice type** (Settings → Alerts): *System voice* (default, unchanged for
   existing users) or *Natural voice (AI-generated)*. The natural voice plays
-  recordings that ship with the add-on, locally, through Qt Multimedia. Your
+  recordings bundled with the add-on, locally, through Qt Multimedia, once a
+  voice is approved for distribution; none are included yet, so it uses the
+  system voice (and Settings says so). Your
   own messages, unrecorded lines and escalation counts above 9 use the
   system voice. The setting says how many messages are recorded and why the
   system voice is used when it is.
@@ -29,6 +40,34 @@ like 0.3.0 except for the new setting.
   development recordings, never packaged).
 
 ### Fixed
+
+Phase 5.2C (reliability audit):
+
+- A recording whose end Qt never reported was assumed finished at its
+  deadline but not stopped, so the system voice could start over it (an
+  unrecorded escalation part, or the next message). It's now stopped at the
+  deadline.
+- A system utterance whose end was never confirmed could still be talking
+  when a recording started. It's now stopped first.
+- A late deadline for an earlier clip (Anki retries a single-shot timer that
+  fires while a progress window is open, and stopping the timer can't cancel
+  the retry) could cut the next clip short and free the channel while it
+  still played. Deadlines now carry their clip's number.
+- When card audio started after a clip's deadline had passed but before its
+  timer ran, the channel briefly started the message's next part before
+  stopping. It now stops without advancing.
+- The natural voice stayed on the audio output that was the default when it
+  first played (Qt doesn't follow changes), so headphones connected later
+  were ignored. Each clip now uses the current default output.
+- Packaging: Python files anywhere in the add-on folder were packaged, so a
+  virtual environment, model cache or generator placed inside it would have
+  shipped. Only the add-on's own modules are packaged now, and `--check`
+  rejects others. An approved voice now fails the build if its index is a
+  symlink, lists stale or duplicate lines, or its folder holds unlisted files.
+- The config help and this entry no longer suggest that natural-voice
+  recordings ship today.
+
+Phase 5.2B:
 
 - Settings → Alerts: the indented Voice type row left its indent out of its
   minimum width, so with wide fonts (Windows CI at 1.6× text, or any

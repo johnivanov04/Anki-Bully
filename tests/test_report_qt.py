@@ -337,13 +337,12 @@ def test_enter_closes_and_the_page_is_known(window: ReportWindow) -> None:
     ]
     assert page_buttons  # Open Settings (in the empty state)
     assert not any(p.autoDefault() for p in page_buttons)
-    box = window.dialog.findChild(qt.QDialogButtonBox)
-    assert box is not None
+    box = qt_layout.button_box(window)
     close = box.button(qt.QDialogButtonBox.StandardButton.Close)
     assert close is not None
     assert close.autoDefault()
     del close
-    assert window._area is _area(window)
+    assert any(w is window._area for w in qt_layout.laid_out(window.dialog)), "it's the page"
 
 
 def test_closing_reports_once(window: ReportWindow, source: Source) -> None:
@@ -354,9 +353,7 @@ def test_closing_reports_once(window: ReportWindow, source: Source) -> None:
 
 
 def _area(window: ReportWindow) -> Any:
-    area = window.dialog.findChild(qt.QScrollArea)
-    assert area is not None
-    return area
+    return window._area
 
 
 def _resize(app: Any, window: ReportWindow, width: int, height: int = 700) -> None:

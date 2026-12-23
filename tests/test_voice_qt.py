@@ -11,6 +11,7 @@ import gc
 import logging
 import os
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from anki_bully.core.voice import VoiceType  # noqa: E402
 from anki_bully.integration.voice import QtClipPlayer, VoiceChannel  # noqa: E402
 from tests.voice_fixtures import (  # noqa: E402
     TONE_OPUS_SECONDS,
+    AudioOutputDidNotStart,
     install_voice,
     tone_opus,
     tone_wav,
@@ -72,10 +74,22 @@ def wait_until(app: Any, done: Any, timeout: float = TIMEOUT) -> None:
 def test_a_valid_clip_plays_to_its_end_or_reports_why_not(
     app: Any, tmp_path: Path, fmt: str
 ) -> None:
-    """With an audio device the clip plays to its end. Without one (the Windows and Linux
-    CI runners have none) Qt either plays it silently to its end (seen on Linux) or
-    reports an error: either way an outcome is reported and nothing crashes. Decoding
-    itself is checked without a device below."""
+    """Qt reports an outcome for a valid clip, or the operating system never started
+    audio output, and then stopping is still immediate.
+
+    - With an output device that works, the clip plays to its end.
+    - Without one (the Windows and Linux CI runners), Qt either plays it silently to its
+      end (seen on Linux) or reports an error.
+    - Neither: macOS's audio server sometimes can't start output at all (seen on a
+      developer Mac, where macOS's own ``afplay`` failed with "AudioQueueStart failed
+      (-66681)" at the same time). The clip loads (``BufferedMedia``) but its position
+      stops short of the end (0 for WAV, the decoder's first frames for Opus), and Qt
+      reports nothing. That is what the channel's deadline is for, so
+      here the test checks what the add-on relies on: nothing blocks Anki's UI thread
+      (stopping and releasing return at once) and no late event arrives afterwards.
+      A warning names the condition in the test summary.
+
+    Decoding itself is checked without a device below."""
     name, data, _seconds = TONES[fmt]
     clip = tmp_path / name
     clip.write_bytes(data)
@@ -84,9 +98,30 @@ def test_a_valid_clip_plays_to_its_end_or_reports_why_not(
     try:
         player.play(clip, 0.0)
         wait_until(app, lambda: events.finished or events.errors)
-        assert events.finished == 1 or events.errors, "no end and no error reported"
+        reported = events.finished == 1 or bool(events.errors)
+        if not reported:
+            qt_player = player._player
+            assert qt_player.mediaStatus().name == "BufferedMedia", "it didn't even load"
+            stalled_at = qt_player.position()
+            wait_until(app, lambda: False, timeout=0.5)
+            assert qt_player.position() == stalled_at, "it plays, but its end wasn't reported"
+            assert stalled_at < qt_player.duration(), "it reached the end unreported"
+            started = time.monotonic()
+            player.stop()
+            player.shutdown()
+            assert time.monotonic() - started < 1.0, "stopping a stalled clip blocked"
+            wait_until(app, lambda: bool(events.finished or events.errors), timeout=0.5)
+            assert (events.finished, events.errors) == (0, []), "an event after release"
+            warnings.warn(
+                "The operating system didn't start audio output for a valid clip "
+                "(nothing played, nothing reported); checked that stopping stays "
+                "immediate. Playback to the end wasn't verified on this run.",
+                AudioOutputDidNotStart,
+                stacklevel=1,
+            )
+            return
         if multimedia.QMediaDevices.audioOutputs():
-            # With a real output device, a valid clip must play to its end.
+            # With a working output device, a valid clip plays to its end.
             assert events.finished == 1
             assert events.errors == []
     finally:
@@ -189,6 +224,34 @@ def test_stop_releases_the_file(app: Any, tmp_path: Path) -> None:
         player.shutdown()
 
 
+def test_each_clip_uses_the_current_default_output(app: Any, tmp_path: Path) -> None:
+    """QAudioOutput stays on the device that was the default when it was created, so
+    headphones plugged in later would be ignored: every clip re-selects the default."""
+    clip = tmp_path / "tone.wav"
+    clip.write_bytes(tone_wav(0.2))
+    events = Events()
+    player = QtClipPlayer(None, events.on_finished, events.on_error)
+    output = player._output
+    default = multimedia.QMediaDevices.defaultAudioOutput()
+    others = [d for d in multimedia.QMediaDevices.audioOutputs() if d != default]
+    try:
+        if others:  # a second output exists (a developer machine): switch away first
+            output.setDevice(others[0])
+            assert output.device() == others[0]
+        player.play(clip, 0.0)
+        app.processEvents()
+        assert output.device() == default, "the current default output is used"
+        player.stop()
+        # The choice is made at each play: a deliberately set device doesn't stick.
+        if others:
+            output.setDevice(others[0])
+            player.play(clip, 0.0)
+            assert output.device() == default
+    finally:
+        player.shutdown()
+        app.processEvents()
+
+
 def test_repeated_creation_and_destruction(app: Any, tmp_path: Path) -> None:
     """The Linux CI crash class: no stale wrappers, no signals into released players."""
     clip = tmp_path / "tone.wav"
@@ -225,6 +288,8 @@ class System:
         return True
 
     def stop(self, tag: str | None = None) -> None: ...
+
+    def stop_unconfirmed(self) -> None: ...
 
     def shutdown(self) -> None: ...
 

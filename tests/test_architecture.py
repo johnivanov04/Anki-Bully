@@ -89,3 +89,24 @@ def test_widgets_are_never_looked_up_through_pyqt(path: Path) -> None:
     for node in ast.walk(_tree(path)):
         if isinstance(node, ast.Attribute):
             assert node.attr not in {"findChildren", "findChild"}, f"{path.name}: {node.attr}"
+
+
+TESTS = Path(__file__).parent
+CHILD_SEARCH_DETECTOR = ("qt_layout.py", "mistyped_children")
+"""The one place tests search children: the detector for mistyped wrappers, which
+must see every child and only calls ``QObject`` methods on them."""
+
+
+@pytest.mark.parametrize("path", sorted(TESTS.rglob("*.py")), ids=lambda p: p.name)
+def test_tests_never_search_for_widgets_either(path: Path) -> None:
+    """The same crash hit the tests themselves (Windows CI, in a layout check), and a
+    search also wraps Qt's internal objects, seeding stale wrappers for later tests.
+    Tests use the windows' references and ``qt_layout.laid_out``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    allowed: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and (path.name, node.name) == CHILD_SEARCH_DETECTOR:
+            allowed |= {id(inner) for inner in ast.walk(node)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in {"findChildren", "findChild"}:
+            assert id(node) in allowed, f"{path.name}:{node.lineno}: {node.attr}"

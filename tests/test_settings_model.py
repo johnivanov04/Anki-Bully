@@ -391,7 +391,8 @@ FORBIDDEN_NAMES = {
 MULTIMEDIA = "PyQt6.QtMultimedia"
 MULTIMEDIA_MODULE = PACKAGE / "integration" / "voice.py"
 """The only module allowed to import Qt Multimedia (Phase 5.2B), and only for playback."""
-MULTIMEDIA_ALLOWED = {"QMediaPlayer", "QAudioOutput"}
+MULTIMEDIA_ALLOWED = {"QMediaPlayer", "QAudioOutput", "QAudioDevice"}
+"""``QAudioDevice`` only default-constructed: "the default output" (no device listing)."""
 
 
 STORAGE_MODULE = PACKAGE / "core" / "storage.py"

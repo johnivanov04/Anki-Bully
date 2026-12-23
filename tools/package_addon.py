@@ -8,7 +8,8 @@ Usage:
 
 The package is a zip of the add-on folder's *contents* (no top-level folder,
 as AnkiWeb and "Install from file" require), chosen by an allowlist: the
-Python modules, ``config.json``, ``config.md``, ``manifest.json`` and
+Python modules (at the top level and in ``core/`` and ``integration/``
+only), ``config.json``, ``config.md``, ``manifest.json`` and
 ``user_files/README.txt``. Everything else is left out, notably:
 
 - ``meta.json`` (Anki's copy of your settings, including custom messages);
@@ -17,6 +18,9 @@ Python modules, ``config.json``, ``config.md``, ``manifest.json`` and
   set-aside ``.corrupt`` copies, ``profile-key.salt`` and the profile folders;
 - exported CSV reports, caches (``__pycache__``, ``.pyc``), OS clutter, and
   anything outside the add-on folder (tests, tools, virtual environments);
+- Python files anywhere else: a virtual environment, model cache or voice
+  generation tooling inside the folder (``.venv/``, ``site-packages/``,
+  ``hf-cache/``, ``voice-lab/``) never ships, and neither do model weights;
 - symlinks, which are never followed;
 - natural-voice recordings (``voices/``) unless that voice passes the
   release gate below.
@@ -24,7 +28,11 @@ Python modules, ``config.json``, ``config.md``, ``manifest.json`` and
 **Voice release gate.** A voice's recordings are packaged only if the voice
 is listed in :data:`APPROVED_VOICES` *and* its ``index.json`` says
 ``"status": "approved"``, and then only its index and the clips the index
-lists, each checked against its SHA-256. :data:`APPROVED_VOICES` stays empty
+lists, each checked against its SHA-256. An approved voice also fails the
+build (rather than being left out) if its index is a symlink, lists a line
+that is no longer in the message library (a stale recording), lists the
+same file twice or is otherwise invalid, or if its folder holds anything the
+index doesn't list (an unreviewed recording). :data:`APPROVED_VOICES` stays empty
 until written redistribution permission is on file (see ``docs/VOICE.md``),
 so today no recording can be packaged: private development recordings in a
 symlinked install are left out (with a notice), and ``--check`` rejects any
@@ -52,11 +60,15 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))  # the message library (pure Python) for voice indexes
 ADDON = REPO / "anki_bully"
 PYPROJECT = REPO / "pyproject.toml"
 PACKAGE_NAME = "anki_bully"
 ALLOWED_TOP_LEVEL = {"config.json", "config.md", "manifest.json"}
 ALLOWED_SUFFIXES = {".py"}
+MODULE_DIRS = {(), ("core",), ("integration",)}
+"""Folders whose Python modules are the add-on (anything else is tooling or a dependency)."""
 ALLOWED_USER_FILES = {"README.txt"}
 EXCLUDED_PARTS = {"__pycache__"}
 FIXED_TIME = (2020, 1, 1, 0, 0, 0)
@@ -89,14 +101,29 @@ def approved_voice_files(addon: Path, voice: str) -> list[Path] | None:
         return None
     folder = addon / VOICES_DIR / voice
     index_path = folder / "index.json"
+    if index_path.is_symlink():
+        raise PackageError(f"voices/{voice}: index.json is a symlink")
     try:
-        index = json.loads(index_path.read_text(encoding="utf-8"))
+        data = index_path.read_bytes()
+        index = json.loads(data.decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(index, dict) or index.get("status") != "approved":
         return None
+    from anki_bully.core.voice import parse_index
+
+    try:
+        parsed = parse_index(data)
+    except ValueError as exc:
+        raise PackageError(f"voices/{voice}: invalid index ({exc})") from exc
+    entries = index.get("clips", [])
+    if parsed.ignored or len(parsed.clips) != len(entries):
+        raise PackageError(
+            f"voices/{voice}: {parsed.ignored} index entries are stale (not a current "
+            "library line), duplicated or invalid; re-record or remove them"
+        )
     files = [Path(VOICES_DIR, voice, "index.json")]
-    for entry in index.get("clips", []):
+    for entry in entries:
         name = str(entry.get("file", "")) if isinstance(entry, dict) else ""
         clip = folder / name
         if (
@@ -108,6 +135,10 @@ def approved_voice_files(addon: Path, voice: str) -> list[Path] | None:
         ):
             raise PackageError(f"voices/{voice}: clip {name!r} is missing or doesn't match")
         files.append(Path(VOICES_DIR, voice, name))
+    listed = {f.name for f in files}
+    unlisted = sorted(p.name for p in folder.iterdir() if p.name not in listed)
+    if unlisted:
+        raise PackageError(f"voices/{voice}: files the index doesn't list: {unlisted}")
     return files
 
 
@@ -143,7 +174,8 @@ def package_files(addon: Path = ADDON) -> list[Path]:
                 chosen.append(relative)
             continue
         top_level_file = len(relative.parts) == 1 and relative.name in ALLOWED_TOP_LEVEL
-        if top_level_file or relative.suffix in ALLOWED_SUFFIXES:
+        module = relative.suffix in ALLOWED_SUFFIXES and relative.parts[:-1] in MODULE_DIRS
+        if top_level_file or module:
             chosen.append(relative)
     return sorted(chosen, key=lambda p: p.as_posix())
 
@@ -263,7 +295,7 @@ def check_archive(path: Path) -> str:
             allowed = (
                 name in ALLOWED_TOP_LEVEL
                 or name == "user_files/README.txt"
-                or pure.suffix in ALLOWED_SUFFIXES
+                or (pure.suffix in ALLOWED_SUFFIXES and pure.parts[:-1] in MODULE_DIRS)
                 or (
                     voice_entry
                     and pure.parts[1] in APPROVED_VOICES
