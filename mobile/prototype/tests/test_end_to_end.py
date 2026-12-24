@@ -230,8 +230,10 @@ def test_a_closed_listener_stops_listening_at_once(desktop: Desktop, round_: int
     port = desktop.server.port
     time.sleep(0.05 * round_)  # catch the accept loop at different points of its poll
     desktop.server.set_study_state("break")
+    # Refused, not merely slow: Windows retries a refused connect for about 2 s before
+    # reporting it, so the timeout is longer than that (measured on Windows CI, 6B.1).
     with pytest.raises(ConnectionRefusedError):
-        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        socket.create_connection(("127.0.0.1", port), timeout=10).close()
     desktop.server.set_study_state("studying")  # reopening the same port works at once
     assert desktop.server.port == port
 

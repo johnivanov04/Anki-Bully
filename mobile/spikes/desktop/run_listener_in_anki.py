@@ -182,10 +182,13 @@ def main() -> None:
 
             server.stop()
             try:
-                socket.create_connection((host, PORT), timeout=2).close()
+                # 10 s: Windows retries a refused connect for about 2 s before reporting it.
+                socket.create_connection((host, PORT), timeout=10).close()
                 check("stop closes the port", False)
             except OSError as e:
-                check("stop closes the port", True, type(e).__name__)
+                check(
+                    "stop closes the port", isinstance(e, ConnectionRefusedError), type(e).__name__
+                )
 
             # IPv6 loopback with the in-process simulated phone (Anki's patched ssl).
             creds6 = CredentialStore()
