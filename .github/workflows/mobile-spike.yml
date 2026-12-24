@@ -51,7 +51,7 @@ jobs:
         run: |
           SITE=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
           python -X faulthandler mobile/spikes/desktop/run_listener_ci.py "$SITE" "$RUNNER_TEMP/listener"
-      - name: Keep the logs (no keys: the pairing URI stays in base/, which isn't uploaded)
+      - name: "Keep the logs (the pairing URI stays in base/, which is not uploaded)"
         if: always()
         uses: actions/upload-artifact@v4
         with:
