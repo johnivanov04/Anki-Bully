@@ -52,6 +52,7 @@ from aqt.qt import (
     QStyle,
     Qt,
     QTabWidget,
+    QTimer,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -75,6 +76,7 @@ from ..core.settings import (
     voice_note,
 )
 from ..core.voice import VOICE_TYPE_LABELS, VoiceType
+from .companion import CAPABILITIES, describe_status
 from .layout import (
     MORE_BELOW_TEXT,
     NOTE_SCALE,
@@ -114,6 +116,7 @@ __all__ = [
 
 if TYPE_CHECKING:
     from .addon import SettingsHooks
+    from .pairing_window import PairingWindow
 
 WINDOW_TITLE = "Anki Bully Settings"
 PREVIEW_COUNT = 3
@@ -146,11 +149,13 @@ class SettingsWindow:
     def __init__(self, parent: Any, hooks: SettingsHooks) -> None:
         self._hooks = hooks
         self._session = SettingsSession(hooks.load_config())
+        self._saved_companion = _companion_on(self._session)
         self._open = True
         self._updating = False
         self._preview: MessagePreview | None = None
         self._sample_texts: list[str] = []
         self._more_buttons: list[QToolButton] = []
+        self._pairing: PairingWindow | None = None
         self._scroll_areas: list[QScrollArea] = []
 
         dialog = QDialog(parent)
@@ -257,6 +262,11 @@ class SettingsWindow:
         del save, cancel, defaults
 
         self._refresh()
+        # The phone status changes on its own (connections, monitoring): poll it while open.
+        self._companion_timer = QTimer(dialog)
+        self._companion_timer.setInterval(1000)
+        self._companion_timer.timeout.connect(self._refresh_companion)
+        self._companion_timer.start()
 
     # -- Window lifecycle (used by addon.py) ------------------------------------------------
 
@@ -296,7 +306,9 @@ class SettingsWindow:
             self._dialog.reject()
 
     def config_changed_externally(self) -> None:
-        if self._session.changed_externally(self._hooks.load_config()):
+        stored = self._hooks.load_config()
+        self._saved_companion = _companion_on(SettingsSession(stored))
+        if self._session.changed_externally(stored):
             self._external_banner.setVisible(True)
 
     # -- Buttons -----------------------------------------------------------------------------
@@ -334,6 +346,7 @@ class SettingsWindow:
 
     def _reload(self) -> None:
         self._session = SettingsSession(self._hooks.load_config())
+        self._saved_companion = _companion_on(self._session)
         self._external_banner.setVisible(False)
         self._load_banner.setVisible(bool(self._session.load_warnings))
         self._refresh()
@@ -363,6 +376,10 @@ class SettingsWindow:
         if not self._open:
             return
         self._open = False
+        self._companion_timer.stop()
+        pairing, self._pairing = self._pairing, None
+        if pairing is not None:
+            pairing.close()
         self._previews.stop()
         self._hooks.on_closed()
 
@@ -487,6 +504,37 @@ class SettingsWindow:
         self._grace = self._seconds_box("focus_loss_grace_seconds")
         self._field(body, "&Grace period:", self._grace)
         self._tip(self._grace, "How long you can be away before it counts.")
+
+        body = self._section(layout, "Phone companion")
+        self._companion = WrapCheckBox("Use a paired &phone (local network)")
+        companion_details = (
+            "Off by default. A phone with the Anki Bully app reports distracting app use "
+            "over your local Wi-Fi, only while you review. No cloud, no account; no app "
+            "names or content are sent. Anki listens for the phone only while you review "
+            "or pair. " + CAPABILITIES
+        )
+        self._tip(self._companion, companion_details)
+        self._companion.toggled.connect(lambda on: self._set(mobile_companion=on))
+        body.addWidget(self._companion)
+        body.addWidget(
+            self._note(
+                "Off by default. One phone per profile, same Wi-Fi only.",
+                companion_details,
+                indent=True,
+            )
+        )
+        self._companion_status = self._note("")
+        self._companion_status.setTextFormat(Qt.TextFormat.PlainText)
+        self._companion_status.setAccessibleName("Phone status")
+        body.addWidget(self._companion_status)
+        body.addWidget(self._note(CAPABILITIES))
+        self._pair = WrapPushButton("Pair p&hone…")
+        self._tip(self._pair, "Shows a QR code and a typed code for the phone app (2 minutes).")
+        self._pair.clicked.connect(self._open_pairing)
+        self._unpair = WrapPushButton("U&npair")
+        self._tip(self._unpair, "Forgets the phone and deletes its key from this computer.")
+        self._unpair.clicked.connect(self._on_unpair)
+        body.addWidget(Reflow([self._pair, self._unpair]))
         layout.addStretch(1)
         return page
 
@@ -812,6 +860,7 @@ class SettingsWindow:
             self._escalation.setChecked(d.escalation)
             self._analytics.setChecked(d.analytics_enabled)
             self._persist.setChecked(d.persist_adaptive_history)
+            self._companion.setChecked(d.mobile_companion)
             self._refresh_custom_list()
         finally:
             self._updating = False
@@ -850,10 +899,50 @@ class SettingsWindow:
         for dependent in voice_widgets:
             dependent.setEnabled(voice_on)  # labels grey out with the control they describe
         self._voice_note.setText(voice_note(d.voice_type, self._natural_status))
+        self._refresh_companion()
         reminders_on = d.interventions_enabled and d.persistent_reminders
         reminder_widgets: tuple[QWidget, ...] = (self._interval, self._every_label)
         for dependent in reminder_widgets:
             dependent.setEnabled(reminders_on)
+
+    def _refresh_companion(self) -> None:
+        hooks = self._hooks.companion
+        status = hooks.status() if hooks is not None else None
+        saved_on = self._saved_companion  # the stored setting (the timer never reads the disk)
+        self._companion_status.setText(describe_status(status, turned_on=saved_on))
+        running = status is not None and status.problem is None
+        self._pair.setEnabled(running)
+        self._unpair.setEnabled(status is not None and status.paired)
+        if status is None and self._session.draft.mobile_companion and not saved_on:
+            self._companion_status.setText("Save to turn it on, then pair your phone.")
+
+    def _open_pairing(self, _checked: bool = False) -> None:
+        hooks = self._hooks.companion
+        if hooks is None:
+            return
+        if self._pairing is not None and self._pairing.is_open:
+            self._pairing.bring_to_front()
+            return
+        from .pairing_window import PairingWindow
+
+        self._pairing = PairingWindow(self._dialog, hooks)
+        self._pairing.show()
+
+    def _on_unpair(self, _checked: bool = False) -> None:
+        hooks = self._hooks.companion
+        if hooks is None:
+            return
+        answer = QMessageBox.question(
+            self._dialog,
+            "Unpair phone",
+            "Forget the paired phone? It stops reporting at once, and you'll need to "
+            "pair it again to use it.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        hooks.unpair()
+        self._show_status("Phone unpaired.")
+        self._refresh_companion()
 
     def _on_voice_type(self, index: int) -> None:
         if index >= 0:
@@ -1054,3 +1143,9 @@ class SettingsWindow:
 
 
 _escape = escape
+
+
+def _companion_on(session: SettingsSession) -> bool:
+    """Whether the stored settings turn the phone companion on (a fresh session's draft
+    is exactly what's stored)."""
+    return session.draft.mobile_companion

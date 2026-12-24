@@ -26,16 +26,96 @@ Only what you turn on, only on this computer, and deletable at any time:
   review session. Details below.
 - **Remembered learned timings** (Phase 5, off by default): the adaptive
   history of bare question and answer durations.
+- **A paired phone's key** (phone companion, off by default): see below.
 
-Both Phase 5 stores live in the add-on's `user_files/` folder, separately per
+These stores live in the add-on's `user_files/` folder, separately per
 Anki profile. They're never written to your collection.
 
-## Mobile companion apps (future)
+## Phone companion (Phase 6C, off by default)
 
-Optional companion apps will send only minimal events, such as "a distraction
-happened at time T", to your desktop over your local network after you pair
-them explicitly. They will not send app names, URLs, notification contents or
-any other phone data.
+The desktop side of an optional phone companion exists on the
+`feature/mobile-companion` development branch. **No phone app is available
+yet** (Phase 7–8), so in practice nothing connects. With the setting off
+(the default), the add-on opens no network connection or listener and does
+no discovery of any kind; a test checks this.
+
+When you turn it on (Settings → Detection → Phone companion):
+
+- **It only listens when it has to:** while a pairing window is open, or
+  during a review session that isn't on a break. The listener closes on
+  breaks, when the session ends, when you turn the setting off, on profile
+  switch and when Anki quits.
+- **Your own network only.** It listens on this computer's local-network
+  address (never all interfaces, never through port forwarding or UPnP)
+  and drops connections from anything that isn't a local or private
+  address. That isn't treated as trust: every connection must prove it
+  holds your phone's key.
+- **Encrypted and authenticated.** TLS 1.2 with a pre-shared key and a
+  fresh key exchange for every connection (ECDHE-PSK, ChaCha20-Poly1305),
+  from Python's standard `ssl` module. It changes nothing about Anki's own
+  networking or certificate checks. Events carry sequence numbers, so a
+  recorded event can't be replayed; events from an earlier session or from
+  a break are ignored.
+- **Pairing is explicit.** The pairing window shows a QR code (or a typed
+  code) that works once and expires after 2 minutes, and you confirm a
+  six-digit code shown on both screens. Anyone who sees the QR code or the
+  typed code while it's valid could try to pair, which is why it expires
+  and needs your confirmation. One phone per Anki profile; pairing another
+  replaces it.
+- **What the phone sends:** whether one of the apps *you picked on the
+  phone* is in front (Android), how many seconds those apps have been used
+  this session (iPhone), and whether the phone can tell (monitoring, screen
+  off, or unavailable with a fixed reason code). The message format can't
+  carry app names, app identifiers, websites, notifications or free text;
+  the desktop rejects anything else.
+- **What the desktop sends:** whether you're studying, on a break or idle,
+  a random session number, and how long the phone may keep monitoring
+  without hearing from it (45 seconds). Nothing about your cards, decks or
+  messages goes to the phone.
+- **What's stored:** one small file per profile,
+  `user_files/profiles/<key>/companion.json`, holding a random device
+  identifier and the 32-byte key. Nothing in it identifies you or the
+  phone. It's never put in Anki's config, the analytics database or the
+  log, and the pairing window's code is never logged.
+- **Unpair** deletes that file and closes any open connection at once; the
+  phone's copy of the key stops working. Removing the add-on moves the file
+  to the Trash with the rest of the add-on's folder. **Delete all focus
+  data** doesn't touch the pairing; use Unpair.
+- **What it records:** with focus analytics on, the phone's numbers are
+  stored as separate totals per session ([ANALYTICS.md](ANALYTICS.md)), never
+  a history of phone activity.
+
+**Limits of the key file.** The operating systems don't give an add-on a
+dependable, dependency-free keychain, so the key is a plain file:
+
+- On macOS and Linux it's readable only by your user account (mode 0600),
+  written atomically and never through a link. On Windows it relies on
+  the per-user permissions of Anki's data folder.
+- Any program running as you can read it, and so can your backups (for
+  example Time Machine). Someone with that key could pretend to be your
+  phone on your local network, which could make Anki Bully show you a
+  message. It can't read anything from the add-on or the computer.
+- If you think the key was copied, Unpair (or pair again), which replaces
+  it.
+
+**iPhone: monitoring may outlast the session.** Phase 6B tests on a real
+iPhone showed that iOS doesn't let a suspended app receive the desktop's
+"stop" reliably. The iPhone app's monitoring will therefore be a local
+schedule *you* start on the phone, and it may keep counting usage until that
+schedule ends even if the desktop has gone away. The proposed rules for the
+future iPhone app (**a proposal for review, not approved for release**):
+
+- you start it on the phone, for a duration you choose, and it shows when it
+  ends;
+- a Stop button ends it at once;
+- it never runs without an end time, and the desktop can't extend it;
+- the desktop ignores reports from an ended, paused or different session;
+- the app explains this before the first use.
+
+App blocking on the phone (a possible "strict focus" mode) would likewise be
+started, timed and stopped only on the phone. The desktop can't turn it on,
+extend it or promise to lift it. See [MOBILE.md](MOBILE.md) and
+[MOBILE-6B.md](MOBILE-6B.md).
 
 ## Current status (Phase 5)
 
@@ -124,6 +204,7 @@ memory. **Reset learned timings…** forgets them in memory and on disk.
   profile-key.salt                   random, created on first use
   profiles/<key>/analytics.sqlite3   focus analytics
   profiles/<key>/timings.sqlite3     remembered learned timings
+  profiles/<key>/companion.json      paired phone's key (phone companion)
 ```
 
 - **One folder per profile.** `<key>` is a hash of the profile name with a
@@ -178,8 +259,10 @@ memory. **Reset learned timings…** forgets them in memory and on disk.
   history (for example, macOS Notification Center) until you clear them.
 - **Settings window** (Tools → Anki Bully → Settings…): edits the same
   settings Anki stores for the add-on, and nothing else. Its **Privacy** tab
-  summarizes this page, and a test checks the code against it: no network,
-  camera, microphone or screen-capture APIs and no subprocesses anywhere,
+  summarizes this page, and a test checks the code against it: no network
+  APIs except the phone companion's listener (`integration/companion_link.py`,
+  which may only listen locally), no camera, microphone or screen-capture
+  APIs and no subprocesses anywhere,
   and file access only in the storage module (`core/storage.py`, which only
   writes the stores above and a CSV export you ask for). **Test voice** and **Test notification**
   speak or show a sample locally. They don't count as distractions and

@@ -87,6 +87,7 @@ class SessionSummary:
     distraction_incidents: int = 0
     inactivity_signals: int = 0
     focus_loss_signals: int = 0
+    phone_signals: int = 0
     observations_recorded: int = 0
     observations_excluded: int = 0
 
@@ -293,6 +294,7 @@ class ReviewSessionTracker:
             distraction_incidents=s.incidents.incidents,
             inactivity_signals=s.incidents.signals(DistractionKind.INACTIVITY),
             focus_loss_signals=s.incidents.signals(DistractionKind.FOCUS_LOSS),
+            phone_signals=s.incidents.signals(DistractionKind.PHONE),
             observations_recorded=s.observations_recorded,
             observations_excluded=s.observations_excluded,
         )
@@ -477,10 +479,11 @@ class ReviewSessionTracker:
         threshold_seconds: float,
         threshold_source: ThresholdSource = ThresholdSource.FIXED,
     ) -> DistractionEvent | None:
-        """Report a distraction detected elsewhere (e.g. a future companion app).
+        """Report a distraction detected elsewhere (the phone companion).
 
-        It joins the open incident if there is one. Returns ``None`` outside a
-        session and during a break.
+        It joins the open incident if there is one, and stays active until
+        :meth:`end_distraction` or until the incident closes. Returns ``None``
+        outside a session and during a break.
         """
         s = self._session
         if s is None or self._suspended:
@@ -488,8 +491,27 @@ class ReviewSessionTracker:
         event = self._signal(
             s, kind, self._clock(), elapsed_seconds, threshold_seconds, threshold_source
         )
-        s.external_kinds.add(kind)  # active until the incident closes
+        s.external_kinds.add(kind)  # active until ended or the incident closes
         return event
+
+    def end_distraction(self, kind: DistractionKind) -> bool:
+        """An externally reported episode ended (the phone confirmed it, or can no longer tell).
+
+        If no other episode is active, the incident closes, as when the user
+        returns to Anki. Returns ``True`` if an active episode ended.
+        """
+        s = self._session
+        if s is None or kind not in s.external_kinds:
+            return False
+        s.external_kinds.discard(kind)
+        state = self.distraction_state()
+        if state is not None and not state.active:
+            self._close_incident(s)
+        return True
+
+    def external_active(self, kind: DistractionKind) -> bool:
+        s = self._session
+        return s is not None and kind in s.external_kinds
 
     def distraction_state(self) -> DistractionState | None:
         """Detector episodes in progress right now, or ``None`` outside a session or on a break.
@@ -497,8 +519,8 @@ class ReviewSessionTracker:
         A focus-loss episode is active from its report until Anki is active
         again. An inactivity episode is active from its report until review
         activity, except while a legitimate pause (Anki dialog, card audio) is
-        in progress. Externally recorded kinds stay active until the incident
-        closes.
+        in progress. Externally recorded kinds stay active until they are ended
+        or the incident closes.
         """
         s = self._session
         if s is None or self._suspended:
@@ -634,7 +656,10 @@ class ReviewSessionTracker:
             s.phase_paused_seconds += now - s.paused_since
             s.paused_since = now
         s.inactivity_reported = False
-        if not s.focus.is_away:
+        # Review activity closes the incident, unless the user is away from Anki or
+        # the phone still reports one of the picked apps in front (which ends only
+        # when the phone says so).
+        if not s.focus.is_away and DistractionKind.PHONE not in s.external_kinds:
             cls._close_incident(s)
 
     @staticmethod
@@ -690,7 +715,8 @@ def describe_summary(summary: SessionSummary) -> str:
         f"{summary.reviews_completed} review(s) in {_format_duration(summary.duration_seconds)}"
         f"{average_text}, {summary.distraction_incidents} distraction incident(s) "
         f"(inactivity signals {summary.inactivity_signals}, "
-        f"focus-loss signals {summary.focus_loss_signals}), "
+        f"focus-loss signals {summary.focus_loss_signals}"
+        f"{f', phone signals {summary.phone_signals}' if summary.phone_signals else ''}), "
         f"timing observations {summary.observations_recorded} recorded / "
         f"{summary.observations_excluded} excluded."
     )

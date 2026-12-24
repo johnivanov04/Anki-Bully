@@ -29,7 +29,7 @@ is still open.
 | 3 | Intervention engine (3.1: reliability) | ✅ |
 | 4 | Settings interface (4.1: layout polish) | ✅ v0.2.0 |
 | 5 | Local focus analytics and remembered timings (5.1: finalization) | ✅ v0.3.0 |
-| 6 | Mobile communication | planned |
+| 6 | Mobile communication | 6A–6B.1 research and spikes done; 6C desktop integration on the mobile branch, in review |
 | 7 | Android companion app | planned |
 | 8 | iOS companion app | planned |
 | 9 | Production release | in progress (v0.3.0 beta ready to publish) |
@@ -175,6 +175,45 @@ Deferred from the earlier plan:
 
 ## Phase 6: Mobile communication
 
+**6A: feasibility, architecture and isolated prototype ✅** (branch
+`feature/mobile-companion`; nothing in the add-on). See
+[MOBILE.md](MOBILE.md):
+- **Android:** feasible, best-effort (usage access plus a user-started
+  foreground service).
+- **iPhone:** reliable real-time detection isn't possible with public APIs;
+  only Screen Time threshold events, behind an Apple-approved entitlement.
+- **Transport:** local Wi-Fi with TLS and a pre-shared key from a QR code,
+  measured working in Anki's own Python.
+- **Prototype:** the desktop hub and server plus a simulated phone, with
+  63 tests.
+
+**6B: connectivity and platform spikes ✅** (throwaway code in
+`mobile/spikes/`). See [MOBILE-6B.md](MOBILE-6B.md):
+- **Interop measured:** Apple Network.framework and Android's platform TLS
+  both complete the protocol (TLS 1.2 ECDHE-PSK, forward secret).
+- **Android detection measured on an emulator;** physical phones not yet.
+- **iPhone (6B.1, physical device):** the connection passes all checks;
+  Screen Time usage thresholds arrive 1–2 s late and reach the desktop over
+  TLS from the extension even with the app closed; app blocking lifts on
+  schedule, on revocation and on deletion. A suspended iPhone can't
+  reliably receive "stop", so iPhone monitoring must be a bounded schedule
+  started on the phone.
+- **Android TLS:** the documented Bouncy Castle client replaces the
+  undocumented platform route. Windows listener CI passes.
+
+**6C: desktop integration (in review)** on `feature/mobile-companion`, off
+by default. See [MOBILE.md](MOBILE.md) §15:
+- TLS listener that runs only while pairing or studying; QR and typed-code
+  pairing with a confirmation code; one phone per profile; Unpair.
+- Android phone use as a third detector (`PHONE` episodes in the existing
+  incident model); iPhone usage totals as one-off reminders sharing the
+  cooldown and voice channel.
+- Separate phone metrics (analytics schema 2), phone messages for each
+  personality, and a *Phone companion* section in Settings.
+
+**Next:** review 6C; physical Android testing; then Phase 7.
+
+Original scope:
 - Versioned, documented local event protocol (parsed in `core/`)
 - Explicit pairing and local-network transport in the desktop add-on; no
   cloud relay

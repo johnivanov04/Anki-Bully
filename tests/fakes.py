@@ -481,10 +481,30 @@ class FakeProgress:
         return self._timers(ms, func)
 
 
+class FakeTaskManager:
+    """``mw.taskman``: calls posted from other threads run on the next event-loop turn."""
+
+    def __init__(self) -> None:
+        self.pending: list[Callable[[], None]] = []
+
+    def run_on_main(self, closure: Callable[[], None]) -> None:
+        self.pending.append(closure)
+
+    def run_pending(self) -> int:
+        ran = 0
+        while self.pending:
+            calls, self.pending = self.pending, []
+            for call in calls:
+                call()
+                ran += 1
+        return ran
+
+
 class FakeMainWindow:
     def __init__(self, config: dict[str, Any] | None, timers: FakeTimerFactory) -> None:
         self.addonManager = FakeAddonManager(config)
         self.progress = FakeProgress(timers)
+        self.taskman = FakeTaskManager()
         self.state = "deckBrowser"
         self.app = FakeApp(self)
         self.form = types.SimpleNamespace(menuTools=FakeMenu("&Tools"))
@@ -579,6 +599,7 @@ class FakeAnki:
         for _ in range(seconds):
             self.clock.advance(1)
             self.timers.tick()
+            self.mw.taskman.run_pending()
 
     def busy(self, seconds: float) -> None:
         """A progress dialog: time passes but Anki skips the add-on's ticks."""

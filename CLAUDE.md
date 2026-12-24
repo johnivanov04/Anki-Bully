@@ -25,7 +25,16 @@ speech. The intervention engine is level-triggered (re-evaluated every tick
 against the current distraction state), with a global cooldown, cooldown
 recovery, optional persistent reminders and optional escalation. Break mode
 lives in Tools → Anki Bully. Do not implement later-phase features unless explicitly
-asked: mobile communication and apps (6-8), production release (9). See `docs/ROADMAP.md` (ten phases).
+asked: mobile communication and apps (6-8), production release (9).
+Phases 6A (research, isolated prototype) and 6B (device spikes) are on
+branch `feature/mobile-companion`: see `docs/MOBILE.md` and
+`docs/MOBILE-6B.md`. **Phase 6C** (same branch) adds the desktop side of
+the phone companion to the add-on, off by default (`docs/MOBILE.md` §15);
+no phone app exists yet. `mobile/prototype/` and `mobile/spikes/` are
+development-only and never imported by `anki_bully/` or packaged. It needs
+Python 3.13: `uv run -p 3.13 --no-project --with pytest pytest
+mobile/prototype`. It sets no `SSLContext` properties, because Anki patches
+`ssl` (see MOBILE.md §5.3). See `docs/ROADMAP.md` (ten phases).
 
 ## Commands
 
@@ -67,7 +76,10 @@ Run all four before reporting work as done.
   `integration/voice.py`. Both are imported lazily and treated as
   unavailable on `ImportError`.
 - No third-party runtime dependencies. Anki bundles everything the add-on can
-  rely on.
+  rely on. Sole exception: `anki_bully/vendor/qrcodegen.py` (MIT, vendored
+  byte-identical; the packager checks its SHA-256). Never edit it; to
+  update it, replace the file and its hash in `tools/package_addon.py` and
+  record the provenance in `vendor/__init__.py`.
 - Code must run on Python 3.12 (dev) and 3.13 (bundled with Anki 25.07+).
 - Keep `config.json`, `AddonConfig` defaults and `config.md` in sync (tested).
 - Timing logic takes an injected `Clock`. Tests use `tests.fakes.FakeClock`
@@ -105,7 +117,8 @@ Run all four before reporting work as done.
   Exports go through `write_file_safely` (in place, previous contents
   restored on failure).
 - Headless real-Anki drivers: `run_phase4.py`, `run_phase5.py`,
-  `run_install.py` (install/upgrade/removal), `run_voice.py` (playback). All go through the isolation
+  `run_install.py` (install/upgrade/removal), `run_voice.py` (playback),
+  `run_companion.py` (phone companion). All go through the isolation
   guard, which also disables QtWebEngine's GPU for stability.
 - Review hook callbacks live on `ReviewSessionController`. Register and remove them
   only in `integration/addon.py` (`_register_hooks`/`_unregister_hooks`), and
@@ -216,6 +229,20 @@ Run all four before reporting work as done.
   index says `approved` are packaged. Never commit Turbo recordings or add a
   voice to `APPROVED_VOICES` until permission is confirmed. Tests use
   synthetic tones (`tests/voice_fixtures.py`).
+- Phone companion (Phase 6C, off by default): only
+  `integration/companion_link.py` may import `socket`/`ssl`, and it may only
+  listen on the local-network address (a test enforces both). Never add
+  outbound connections, discovery broadcasts or global `ssl` changes; build
+  a fresh stdlib `SSLContext` per connection (Anki patches `ssl`). Network
+  threads never touch Qt or Anki: signals go through the service's bounded
+  queue and `mw.taskman.run_on_main`, tagged with the study generation. The
+  listener runs only while pairing or studying off a break. Keep the
+  protocol in `core/companion_protocol.py` (schemas that can't carry app
+  names, URLs or text), pairing secrets and the key out of logs, config and
+  analytics, and the credential in `core/storage.py`. Android phone use is
+  a `DistractionKind.PHONE` episode; iPhone usage thresholds are point
+  events (`InterventionEngine.nudge`): no incident, no duration, dropped
+  rather than queued. The desktop never controls phone app blocking.
 - Speech and OS notifications are local only. Never run a shell or
   subprocess with message text.
 - Prefer polling public state (`applicationState()`, `activeWindow()`,
@@ -240,8 +267,9 @@ Run all four before reporting work as done.
   turns on `persist_adaptive_history` (then saved per profile; turning it
   off deletes the saved copy). The in-memory copy is
   cleared on profile close and when disabled.
-- No network calls except to explicitly paired local companion devices (a
-  future phase). No mandatory cloud services, and no telemetry.
+- No network calls except the phone companion's local listener (off by
+  default; accepts only the explicitly paired phone on the local network).
+  No outbound connections, no mandatory cloud services, and no telemetry.
 - Persistent data goes in `anki_bully/user_files/` only. Never write to the
   user's Anki collection.
 

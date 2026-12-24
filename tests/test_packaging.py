@@ -90,6 +90,7 @@ def test_packages_leave_out_every_kind_of_local_data(tmp_path: Path) -> None:
         "core/x.py",
         "manifest.json",
         "user_files/README.txt",
+        "vendor/qrcodegen.py",
     ]
     assert sorted(p.as_posix() for p in package_files(addon)) == expected
     target = tmp_path / "out.ankiaddon"
@@ -162,6 +163,9 @@ def test_local_data_is_ignored_by_git() -> None:
 # -- Release builds (v0.3.0) ----------------------------------------------------------------------
 
 
+VENDORED_QR = (Path(anki_bully.__file__).parent / "vendor" / "qrcodegen.py").read_bytes()
+
+
 def _fake_addon(root: Path, version: str = "1.2.3") -> Path:
     addon = root / "anki_bully"
     (addon / "core").mkdir(parents=True)
@@ -171,6 +175,8 @@ def _fake_addon(root: Path, version: str = "1.2.3") -> Path:
     (addon / "config.json").write_text("{}")
     (addon / "config.md").write_text("help")
     (addon / "user_files" / "README.txt").write_text("readme")
+    (addon / "vendor").mkdir()
+    (addon / "vendor" / "qrcodegen.py").write_bytes(VENDORED_QR)
     (addon / "manifest.json").write_text(
         json.dumps(
             {
@@ -245,6 +251,7 @@ GOOD_ENTRIES = {
         }
     ).encode(),
     "user_files/README.txt": b"readme",
+    "vendor/qrcodegen.py": VENDORED_QR,
 }
 
 
@@ -264,6 +271,11 @@ def test_archive_checks_catch_what_anki_or_privacy_would_reject(tmp_path: Path) 
         "unexpected file": {**GOOD_ENTRIES, "anki-bully-focus.csv": b"x"},
         "manifest": {k: v for k, v in GOOD_ENTRIES.items() if k != "manifest.json"},
         "versions differ": {**GOOD_ENTRIES, "__init__.py": b'__version__ = "2.0.0"\n'},
+        "vendored file edited": {**GOOD_ENTRIES, "vendor/qrcodegen.py": VENDORED_QR + b"#"},
+        "vendored file missing": {
+            k: v for k, v in GOOD_ENTRIES.items() if k != "vendor/qrcodegen.py"
+        },
+        "unknown vendored code": {**GOOD_ENTRIES, "vendor/other/x.py": b"x = 1"},
     }
     for reason, entries in bad.items():
         with pytest.raises(PackageError):
@@ -538,3 +550,28 @@ def test_without_any_voice_folder_the_package_is_complete(tmp_path: Path) -> Non
     target = tmp_path / "out.ankiaddon"
     build(target, addon, None)
     assert check_archive(target)
+
+
+# -- Vendored code (Phase 6C) ---------------------------------------------------------------------
+
+
+def test_the_vendored_qr_library_is_unmodified_and_licensed() -> None:
+    import hashlib
+
+    from tools.package_addon import VENDORED
+
+    assert hashlib.sha256(VENDORED_QR).hexdigest() == VENDORED["vendor/qrcodegen.py"]
+    head = VENDORED_QR[:1500].decode("utf-8")
+    assert "Copyright (c) Project Nayuki. (MIT License)" in head
+    assert "Permission is hereby granted, free of charge" in head
+    provenance = (Path(anki_bully.__file__).parent / "vendor" / "__init__.py").read_text()
+    assert VENDORED["vendor/qrcodegen.py"] in provenance
+
+
+def test_an_edited_vendored_file_fails_the_build(tmp_path: Path) -> None:
+    from tools.package_addon import PackageError, build
+
+    addon = _fake_addon(tmp_path)
+    (addon / "vendor" / "qrcodegen.py").write_bytes(VENDORED_QR.replace(b"MIT", b"XYZ", 1))
+    with pytest.raises(PackageError, match="modified"):
+        build(tmp_path / "out.ankiaddon", addon, None)

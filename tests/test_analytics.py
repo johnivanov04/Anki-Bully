@@ -433,3 +433,49 @@ def _response(
     from anki_bully.core.analytics import ResponseRecord
 
     return ResponseRecord(kind, outcome, was_away, resume, returned)
+
+
+# -- Phone companion metrics (Phase 6C) ------------------------------------------------------
+
+PH = DistractionKind.PHONE
+WATCHED = Observation(phone_monitored=True)
+ON_PHONE = Observation(distracted_by=(PH,), phone_monitored=True)
+PHONE_AND_AWAY = Observation(distracted_by=(FL, PH), phone_monitored=True)
+
+
+def test_phone_time_is_counted_once_and_attributed_to_the_phone() -> None:
+    rec = Rec(WATCHED)
+    rec.run(10)
+    rec.run(20, ON_PHONE)
+    rec.run(5, PHONE_AND_AWAY)  # also away from Anki: still one distracted interval
+    rec.run(5, WATCHED)
+    record = rec.finish()
+    assert_reconciles(record)
+    assert record.time(Category.DISTRACTED) == 25
+    assert record.distracted_by_kind[PH] == 25
+    assert record.distracted_by_kind.get(FL, 0) == 0
+    assert record.phone_monitored_seconds == 40
+
+
+def test_monitored_time_excludes_breaks_and_unknown_monitoring() -> None:
+    rec = Rec(WATCHED)
+    rec.run(10)
+    rec.run(10, Observation(on_break=True, phone_monitored=True))
+    rec.run(10, FOCUSED)  # the phone can't tell (unavailable): not monitored
+    record = rec.finish()
+    assert record.phone_monitored_seconds == 10
+
+
+def test_usage_thresholds_are_counts_and_nudges_arent_interventions() -> None:
+    rec = Rec()
+    rec.run(5)
+    rec.recorder.phone_usage(10)
+    rec.recorder.phone_usage(60)
+    rec.recorder.delivery(rec.now, DeliveryReport(1, 0, PH, False, True, False, True, nudge=True))
+    rec.run(5)
+    record = rec.finish()
+    assert record.phone_thresholds == 2
+    assert record.phone_max_used_seconds == 60
+    assert record.phone_nudges == 1
+    assert record.interventions == 0
+    assert record.time(Category.DISTRACTED) == 0  # thresholds have no duration

@@ -440,6 +440,7 @@ def test_headings_are_bold_and_notes_secondary(window: SettingsWindow) -> None:
         "Inactivity",
         "Switching away",
         "Delivery",
+        "Phone companion",
         "Timing",
         "Focus Report",
         "Learned timings",

@@ -136,6 +136,15 @@ written into the copy. It checks real Qt Multimedia playback to the end of a
 clip, the card-audio hook, checksum and codec fallbacks, the Settings voice
 choice, release before an update, and teardown on removal. Volume is 0.
 
+`tools/headless/run_companion.py` (same arguments) covers the phone
+companion (Phase 6C): a simulated phone (`tests/companion_phone.py`,
+synthetic events only) pairs over real TLS-PSK with the listener inside
+Anki on this computer's local-network address, then checks the code
+comparison, the 0600 key file, that the listener opens only while pairing
+or reviewing, a phone episode with one intervention, breaks, Unpair, and
+teardown on removal. It needs a local network address. CI runs it on macOS
+after the install lifecycle test.
+
 ### Natural voice recordings (private, Phase 5.2B)
 
 `python tools/voices/install_private_voice.py` copies the voice-lab
@@ -486,6 +495,42 @@ from this folder (`--remove`); the build leaves them out anyway and says so.
 
 Also check that no line contains card text, deck names, card IDs, message
 text or the names of other applications.
+
+### Phase 6C: phone companion (desktop side)
+
+There's no phone app yet, so a simulated phone stands in for it. It sends
+only events you type and reads nothing from your phone or computer. Run it
+in a terminal on the same computer (Python 3.13):
+
+```bash
+uv run -p 3.13 --no-project python tools/companion_phone_sim.py --android   # or --iphone
+```
+
+Use a separate Anki data folder for these rows (macOS:
+`open -n -a Anki --args -b ~/AnkiBullyTest`; see `docs/RELEASE.md` for
+Windows and Linux) with the add-on folder symlinked in,
+and a scratch deck. On macOS, allow the firewall prompt if one appears
+("Accept incoming network connections"): that's the listener.
+
+| # | Do this | Expect |
+|---|---|---|
+| 113 | Fresh install: Settings → Detection | **Phone companion** is off; "Pair phone…" and "Unpair" are disabled; nothing listens (`lsof -iTCP:47800 -sTCP:LISTEN` shows nothing). |
+| 114 | Turn it on and save; reopen Settings | Status: "No phone paired yet."; still nothing listening outside reviews. |
+| 115 | **Pair phone…** | A window with a QR code, a typed code, the address (this computer's local IP and port) and a 2:00 countdown. Now something listens on that address only, not on `127.0.0.1` or `*`. |
+| 116 | In the simulator: `code <typed code> <address>` | Both show the same six-digit code. Choose **Codes match**: "Paired". The simulator says `paired`. |
+| 117 | Pair again and choose **Don't match**; and once more, let the 2 minutes run out | Nothing is paired either time; the old pairing still works. The window says why. |
+| 118 | Close the pairing window, start reviewing | The simulator says `connected` and `desktop says: studying`. Settings shows "Android phone paired, connected, monitoring." |
+| 119 | Android: `pick`, wait for the message, then `drop` | One phone message (the right personality), spoken if voice is on (system voice). The Focus Report later shows the phone line. |
+| 120 | `pick` while also inactive past your threshold | One message, not two. |
+| 121 | `pick`, then `offline` and wait 60 s | The phone becomes unavailable (Settings), no further message, and the episode ends (no reminders keep coming). |
+| 122 | Take a 1-minute break (Tools → Anki Bully) | The simulator says `break`, then `bye: session_end` and `disconnected`; `pick` says "not sent". After the break it reconnects by itself. |
+| 123 | Change a detection setting (e.g. a threshold) and save during review with an episode open | The simulator stays connected or reconnects with the **same** session; no second message for the same episode. |
+| 124 | Simulator `--iphone`: pair, review, `usage 30`, then `usage 30` again, then `usage 60` within the cooldown | One "…reached 30 seconds this session" message; the repeat is ignored; the 60 s report is dropped during the cooldown, not shown later. |
+| 125 | Leave review (deck list), then quit Anki | The simulator disconnects each time; nothing listens afterwards. |
+| 126 | **Unpair** in Settings while connected | Confirmation; the simulator disconnects at once and can't reconnect; `profiles/<key>/companion.json` is gone. |
+| 127 | Pair, then switch to another Anki profile | That profile isn't paired (no file in its folder); switching back finds the pairing again. |
+| 128 | Read the add-on log (`<Anki data folder>/logs/addons/<add-on>/`) | Lines about pairing, connections and monitoring, with no code, key, address of the phone, app names or message text. |
+| 129 | Windows and Linux: rows 113–126 | Same results; note any firewall prompt (Windows Defender Firewall) and whether reviews start without delay. |
 
 ## Packaging
 

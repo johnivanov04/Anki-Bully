@@ -8,9 +8,10 @@ Usage:
 
 The package is a zip of the add-on folder's *contents* (no top-level folder,
 as AnkiWeb and "Install from file" require), chosen by an allowlist: the
-Python modules (at the top level and in ``core/`` and ``integration/``
-only), ``config.json``, ``config.md``, ``manifest.json`` and
-``user_files/README.txt``. Everything else is left out, notably:
+Python modules (at the top level and in ``core/``, ``integration/`` and
+``vendor/`` only; vendored files must match :data:`VENDORED`), ``config.json``,
+``config.md``, ``manifest.json`` and ``user_files/README.txt``. Everything else is left
+out, notably:
 
 - ``meta.json`` (Anki's copy of your settings, including custom messages);
 - everything else in ``user_files/``: focus analytics and learned-timing
@@ -67,8 +68,13 @@ PYPROJECT = REPO / "pyproject.toml"
 PACKAGE_NAME = "anki_bully"
 ALLOWED_TOP_LEVEL = {"config.json", "config.md", "manifest.json"}
 ALLOWED_SUFFIXES = {".py"}
-MODULE_DIRS = {(), ("core",), ("integration",)}
+MODULE_DIRS = {(), ("core",), ("integration",), ("vendor",)}
 """Folders whose Python modules are the add-on (anything else is tooling or a dependency)."""
+VENDORED = {
+    "vendor/qrcodegen.py": "b089855caf16185c61421ea4927c1b213cf9468940d71fa8ab11ef83662dcc84",
+}
+"""Third-party files bundled unmodified, with their SHA-256 (see anki_bully/vendor/__init__.py).
+A build or check fails if one differs: vendored code is never edited in place."""
 ALLOWED_USER_FILES = {"README.txt"}
 EXCLUDED_PARTS = {"__pycache__"}
 FIXED_TIME = (2020, 1, 1, 0, 0, 0)
@@ -154,8 +160,19 @@ def left_out_voices(addon: Path = ADDON) -> list[str]:
     )
 
 
+def check_vendored(addon: Path = ADDON) -> None:
+    """Raise :class:`PackageError` if a vendored file is missing or differs from upstream."""
+    for vendored, digest in VENDORED.items():
+        path = addon / vendored
+        if path.is_symlink() or not path.is_file():
+            raise PackageError(f"vendored {vendored} is missing")
+        if sha256(path) != digest:
+            raise PackageError(f"vendored {vendored} was modified (expected SHA-256 {digest})")
+
+
 def package_files(addon: Path = ADDON) -> list[Path]:
     """Paths (relative to ``addon``) that belong in a release package, sorted."""
+    check_vendored(addon)
     chosen: list[Path] = []
     voices = addon / VOICES_DIR
     if voices.is_dir() and not voices.is_symlink():
@@ -304,6 +321,11 @@ def check_archive(path: Path) -> str:
             )
             if not allowed:
                 problems.append(f"unexpected file {name!r}")
+        for vendored, digest in VENDORED.items():
+            if vendored not in names:
+                problems.append(f"vendored {vendored} is missing")
+            elif hashlib.sha256(archive.read(vendored)).hexdigest() != digest:
+                problems.append(f"vendored {vendored} was modified")
         if "__init__.py" not in names:
             problems.append("no __init__.py at the top level (is there a top-level folder?)")
         if "user_files/README.txt" not in names:

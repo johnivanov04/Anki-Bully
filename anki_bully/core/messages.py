@@ -7,6 +7,12 @@ Writing rules for built-in messages (checked by tests where possible):
   left, picked up a phone or stared at the screen. Focus loss means only
   "Anki stopped being the active application": messages never name or guess
   what the user switched to.
+- **Phone messages (Phase 6C)** say only what the paired phone reports.
+  Android: one of the apps the user picked is in front on the phone (never
+  which app, never a guess like "scrolling"). iPhone: only that the picked
+  apps reached a cumulative amount of use this session, so those lines never
+  claim the phone is in use right now ("put it down"). They live in their own
+  pools, outside the natural-voice catalog, and use the system voice.
 - **Phase-neutral.** A message may be shown during the question or the
   answer side, so it doesn't say "flip the card" or "show the answer".
 - **No repetition claims on a first incident.** Lines that mention a count
@@ -170,8 +176,137 @@ MESSAGES: Mapping[Personality, Mapping[DistractionKind, tuple[str, ...]]] = {
     },
 }
 
+PHONE_MESSAGES: Mapping[Personality, tuple[str, ...]] = {
+    # Android phone companion: one of the apps the user picked is in front on the phone.
+    # Not in MESSAGES, so the natural-voice catalog (core/voice.library_lines) is unchanged.
+    Personality.FRIENDLY: (
+        "Your phone says one of the apps you picked is open. Your cards are waiting.",
+        "Phone break? Your review session is right where you left it.",
+        "One of your picked apps is open on your phone. Ready to come back?",
+        "Your phone can wait. Your next card is ready when you are.",
+        "Quick phone check? Let's get back to your reviews.",
+        "Your phone reports a picked app. A few more cards first?",
+        "The app you picked as distracting is open. Your cards miss you.",
+        "Let's set the phone aside for a bit. Your reviews are here.",
+        "Gentle nudge from your phone: one of your picked apps is in front.",
+        "Your phone just reported a picked app. Back to your cards when you can.",
+        "Phone time can come later. One more card?",
+        "Looks like a picked app is open on your phone. You've got this.",
+        "Your reviews are ready whenever you put the phone aside.",
+        "A picked app is open on your phone. Small steps: on to the next card.",
+        "Your phone flagged one of your picked apps. Let's refocus together.",
+    ),
+    Personality.STRICT: (
+        "Your phone reports a distracting app. Return to your review.",
+        "Phone down. Back to your cards.",
+        "One of your picked apps is open. Close it and continue.",
+        "Your phone is not part of this session. Back to work.",
+        "Distracting app on your phone. Refocus.",
+        "Close the app you picked as distracting. Review now.",
+        "Your phone flagged a picked app. Get back to the session.",
+        "Phone use detected. Your cards come first.",
+        "Put the phone away and continue reviewing.",
+        "A picked app is open on your phone. That ends now.",
+        "Your session is running. Your phone can wait.",
+        "Phone aside. Next card.",
+        "The phone reports a picked app. Stay on task.",
+        "Not now. Close the app and review.",
+        "Your phone says you're off task. Back to Anki.",
+    ),
+    Personality.RUTHLESS: (
+        "Your phone ratted you out. Get back to your damn cards.",
+        "Put the phone down, slacker. Your cards are waiting.",
+        "Caught you on your phone. Back to reviewing, damn it.",
+        "That app won't pass your exam for you. Back to work.",
+        "Phone time is over. Get your ass back to the cards.",
+        "Seriously? The phone? Review, damn it.",
+        "Your phone snitched. Drop it and study.",
+        "Oh look, a picked app. Put the damn phone away.",
+        "Your cards are right here and you're on your phone. Unreal.",
+        "Phone down. Sit your ass down and review.",
+        "The phone isn't studying for you. Move it.",
+        "Picked app spotted. Stop screwing around and review.",
+        "Your phone gave you away. Back to the cards, slacker.",
+        "Hell no. Close the app and get reviewing.",
+        "That app can wait. Your exam won't. Get your ass back here.",
+    ),
+}
+
+PHONE_REMINDERS: Mapping[Personality, tuple[str, ...]] = {
+    # The Android phone still reports a picked app after the first message.
+    Personality.FRIENDLY: (
+        "Still on one of your picked apps? Your review is waiting.",
+        "Your phone still shows a picked app. Back to your cards when you can.",
+        "Still with your phone? Your next card is ready.",
+        "Just a reminder: a picked app is still open on your phone.",
+        "Your phone still reports a picked app. A few cards first?",
+        "Not back yet? Your review session is right here.",
+    ),
+    Personality.STRICT: (
+        "Still on your phone. Return to your review.",
+        "Your picked app is still open. Close it.",
+        "Reminder: your phone still reports a distracting app.",
+        "Still off task on your phone. Back to your cards.",
+        "The app is still open. Put the phone away.",
+        "Not back yet. Your session is waiting.",
+    ),
+    Personality.RUTHLESS: (
+        "Still on your phone? Unreal. Back to work.",
+        "Still glued to that app. Put the damn thing down.",
+        "Your phone still says you're slacking. Move it.",
+        "Still not reviewing. Drop the phone, damn it.",
+        "Still on that app? Get your ass back to the cards.",
+        "Not back yet? Your cards are waiting, slacker.",
+    ),
+}
+
+PHONE_USAGE_LINES: Mapping[Personality, tuple[str, ...]] = {
+    # iPhone: the picked apps' cumulative use this session reached ``{amount}``. iOS can't
+    # tell whether the phone is in use now, so these never say so.
+    Personality.FRIENDLY: (
+        "Your picked phone apps have reached {amount} this session. "
+        "Your cards are here when you're ready.",
+        "So far this session: {amount} in the phone apps you picked. "
+        "Let's give your cards some time too.",
+        "Heads up: {amount} in your picked phone apps this session. Ready for a few more cards?",
+        "Your phone counted {amount} in your picked apps this session. Back to reviewing?",
+        "This session, your picked phone apps reached {amount}. A little focus goes a long way.",
+    ),
+    Personality.STRICT: (
+        "Your picked phone apps reached {amount} this session. Keep the phone out of your review.",
+        "So far this session: {amount} in your picked phone apps. Focus on the cards.",
+        "Phone app time this session: {amount}. That's enough.",
+        "Your phone counted {amount} in your picked apps this session. Return to your review.",
+        "This session, your picked phone apps reached {amount}. Stay on task.",
+    ),
+    Personality.RUTHLESS: (
+        "Your phone apps hit {amount} this session. Damn. Get back to studying.",
+        "So far this session: {amount} in those phone apps. Your cards are judging you.",
+        "Phone app time this session: {amount}. Are you even studying?",
+        "Your phone counted {amount} in your picked apps this session. Back to the cards, ass.",
+        "This session, those phone apps reached {amount}. Stop screwing around.",
+    ),
+}
+
+
+def describe_usage(seconds: int) -> str:
+    """``used_s`` from an iPhone threshold as words: "30 seconds", "2 minutes"."""
+    if seconds < 60:
+        return f"{seconds} second{'s' if seconds != 1 else ''}"
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    words = []
+    if hours:
+        words.append(f"{hours} hour{'s' if hours != 1 else ''}")
+    if minutes:
+        words.append(f"{minutes} minute{'s' if minutes != 1 else ''}")
+    if secs and not hours:
+        words.append(f"{secs} second{'s' if secs != 1 else ''}")
+    return " ".join(words)
+
+
 GENERIC_MESSAGES: Mapping[Personality, tuple[str, ...]] = {
-    # For distraction kinds without their own messages (e.g. future companion apps).
+    # For distraction kinds without their own messages.
     Personality.FRIENDLY: (
         "Gentle reminder: your review session is still open.",
         "Let's get back to your cards.",
@@ -325,23 +460,27 @@ class CustomMessages:
     focus_loss: tuple[str, ...] = ()
     any_kind: tuple[str, ...] = ()
     """Used for every kind of distraction."""
+    phone: tuple[str, ...] = ()
+    """Phone companion: Android phone use and iPhone usage reminders (Phase 6C)."""
 
     def for_kind(self, kind: DistractionKind) -> tuple[str, ...]:
         specific = {
             DistractionKind.INACTIVITY: self.inactivity,
             DistractionKind.FOCUS_LOSS: self.focus_loss,
+            DistractionKind.PHONE: self.phone,
         }.get(kind, ())
         return specific + self.any_kind
 
     @property
     def total(self) -> int:
-        return len(self.inactivity) + len(self.focus_loss) + len(self.any_kind)
+        return len(self.inactivity) + len(self.focus_loss) + len(self.any_kind) + len(self.phone)
 
     def __repr__(self) -> str:
         # Never expose the user's text, e.g. if a config object ends up in a log.
         return (
             f"CustomMessages(inactivity={len(self.inactivity)}, "
-            f"focus_loss={len(self.focus_loss)}, any={len(self.any_kind)})"
+            f"focus_loss={len(self.focus_loss)}, any={len(self.any_kind)}, "
+            f"phone={len(self.phone)})"
         )
 
 
@@ -349,6 +488,7 @@ CUSTOM_MESSAGE_KEYS: Mapping[str, str] = {
     "inactivity": "inactivity",
     "focus_loss": "focus_loss",
     "any": "any_kind",
+    "phone": "phone",
 }
 """``config.json`` key -> :class:`CustomMessages` field."""
 
@@ -447,6 +587,27 @@ class MessagePicker:
             parts.append(SpokenPart(escalation, tone))
         return ComposedMessage(text, base.custom, tuple(parts))
 
+    def compose_usage(self, used_seconds: int) -> ComposedMessage:
+        """A reminder for an iPhone usage threshold (cumulative use this session).
+
+        Built-in lines name the amount; the user's phone and "any" messages
+        are mixed in as for other kinds (used alone by the Custom personality).
+        """
+        amount = describe_usage(used_seconds)
+        line = self._draw("usage", self._usage_pool)
+        tone = self._builtin_personality()
+        text = line.text if line.custom else line.text.format(amount=amount)
+        return ComposedMessage(
+            text, line.custom, (SpokenPart(text, None if line.custom else tone),)
+        )
+
+    def _usage_pool(self) -> list[_Line]:
+        custom = [_Line(text, True) for text in self._custom.for_kind(DistractionKind.PHONE)]
+        if self._personality is Personality.CUSTOM and custom:
+            return _unique(custom)
+        tone = self._builtin_personality()
+        return _unique([_Line(text, False) for text in PHONE_USAGE_LINES[tone]] + custom)
+
     def compose_reminder(self, kind: DistractionKind) -> ComposedMessage:
         """A message for a distraction that is still going after an intervention.
 
@@ -463,7 +624,9 @@ class MessagePicker:
             if custom:
                 return _unique([_Line(text, True) for text in custom])
         tone = self._builtin_personality()
-        lines = REMINDER_MESSAGES[tone].get(kind) or GENERIC_REMINDERS[tone]
+        lines = REMINDER_MESSAGES[tone].get(kind) or (
+            PHONE_REMINDERS[tone] if kind is DistractionKind.PHONE else GENERIC_REMINDERS[tone]
+        )
         return [_Line(text, False) for text in lines]
 
     def _builtin_personality(self) -> Personality:
@@ -476,7 +639,9 @@ class MessagePicker:
         if self._personality is Personality.CUSTOM and custom:
             return _unique(custom)
         tone = self._builtin_personality()
-        builtin = MESSAGES[tone].get(kind) or GENERIC_MESSAGES[tone]
+        builtin = MESSAGES[tone].get(kind) or (
+            PHONE_MESSAGES[tone] if kind is DistractionKind.PHONE else GENERIC_MESSAGES[tone]
+        )
         return _unique([_Line(text, False) for text in builtin] + custom)
 
     def _draw(self, key: Hashable, pool: Callable[[], list[_Line]]) -> _Line:

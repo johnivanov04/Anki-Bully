@@ -39,6 +39,9 @@ MAX_FOCUS_GRACE_SECONDS = 300.0
 MIN_COOLDOWN_SECONDS = 0.0
 MAX_COOLDOWN_SECONDS = 3600.0
 MAX_REMINDER_INTERVAL_SECONDS = 3600.0
+DEFAULT_COMPANION_PORT = 47800
+COMPANION_PORT_RANGE = (1024, 65535)
+"""Unprivileged ports only. A whole number; the paired phone remembers it."""
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,11 @@ class AddonConfig:
     """Save per-session focus analytics for this profile on this computer."""
     persist_adaptive_history: bool = False
     """Keep learned timings across Anki restarts (otherwise they stay in memory)."""
+    # Phase 6C: optional phone companion (experimental), off by default.
+    mobile_companion: bool = False
+    """Accept a paired phone's reports on the local network, only while reviewing or
+    pairing. Off: no listener, no socket, nothing on the network."""
+    mobile_companion_port: int = DEFAULT_COMPANION_PORT
 
     def intervention_settings(self) -> InterventionSettings:
         return InterventionSettings(
@@ -171,6 +179,8 @@ def parse_config(raw: Mapping[str, Any] | None) -> ConfigParseResult:
         persist_adaptive_history=_parse_bool(
             raw, "persist_adaptive_history", defaults.persist_adaptive_history, warnings
         ),
+        mobile_companion=_parse_bool(raw, "mobile_companion", defaults.mobile_companion, warnings),
+        mobile_companion_port=_parse_port(raw, defaults.mobile_companion_port, warnings),
     )
     known = {f.name for f in fields(AddonConfig)}
     warnings.extend(f"Ignoring unknown config key {key!r}." for key in sorted(set(raw) - known))
@@ -207,6 +217,18 @@ def _parse_number(
         )
         return default
     return float(value)
+
+
+def _parse_port(raw: Mapping[str, Any], default: int, warnings: list[str]) -> int:
+    value = raw.get("mobile_companion_port", default)
+    low, high = COMPANION_PORT_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        warnings.append(
+            f"'mobile_companion_port' must be a whole number from {low} to {high}, "
+            f"got {_short_repr(value)}; using default."
+        )
+        return default
+    return value
 
 
 def _parse_personality(
@@ -246,8 +268,8 @@ def _parse_custom_messages(raw: Mapping[str, Any], warnings: list[str]) -> Custo
         return CustomMessages()
     if not isinstance(value, Mapping):
         warnings.append(
-            "'custom_messages' must be an object with 'inactivity', 'focus_loss' and "
-            "'any' lists; ignoring custom messages."
+            "'custom_messages' must be an object with 'inactivity', 'focus_loss', "
+            "'any' and 'phone' lists; ignoring custom messages."
         )
         return CustomMessages()
     unknown = sorted(str(key) for key in value if key not in CUSTOM_MESSAGE_KEYS)
@@ -319,7 +341,8 @@ TRACKING_FIELDS = frozenset(
 """Settings the session tracker is built from. Changing any of them restarts
 tracking; every other setting can be applied to a running session. The
 Phase 5 data settings aren't among them: turning analytics or saved timings
-on or off never restarts a review session."""
+on or off never restarts a review session. Nor are the phone companion's:
+its listener starts and stops without touching the tracker (``addon.py``)."""
 
 
 def requires_tracking_restart(old: AddonConfig, new: AddonConfig) -> bool:

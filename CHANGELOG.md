@@ -4,6 +4,198 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
+## Unreleased: Phase 6C, desktop phone companion (branch `feature/mobile-companion`)
+
+The desktop side of the phone companion, in the add-on and **off by
+default**. No phone app exists yet (Phases 7–8). The version stays 0.3.0.
+Design and as-built notes: `docs/MOBILE.md` §15.
+
+### Added
+- **Phone companion setting** (Settings → Detection → Phone companion):
+  turn on, Pair phone…, Unpair, and a status line that tells paired,
+  connected and monitoring apart, with what each platform can report.
+  New config keys `mobile_companion` (off) and `mobile_companion_port`
+  (47800).
+- **Pairing window:** a QR code, or a typed code and address, valid once for
+  2 minutes; a six-digit code to compare on both screens; a countdown. QR
+  codes come from the vendored `qrcodegen` 1.8.0 (MIT), checked by SHA-256
+  when packaging.
+- **Local TLS listener** (`integration/companion_link.py`): TLS 1.2
+  ECDHE-PSK-CHACHA20 with a fresh key exchange and context per connection,
+  local-network peers only, at most 4 connections, 1 KiB frames, 20 frames/s,
+  5 s handshakes and throttling after repeated failures. It runs only while
+  pairing or during a review session off a break, and closes on breaks,
+  session end, turning the setting off, profile switch, add-on update and
+  quit. Unpair revokes the key and closes a live connection at once.
+- **Protocol, pairing and hub** in `core/` (consolidated from the 6A–6B.1
+  prototype): versioned schemas that can't carry app names, URLs or text;
+  replay, duplicate and wrong-session rejection; leases and heartbeats;
+  one phone per profile.
+- **Android phone use** as a third detector (`DistractionKind.PHONE`):
+  episodes open or join the existing incident, so phone use plus
+  inactivity is still one message; they end on "cleared", a confirmed
+  screen-off, or the phone becoming unavailable (never counted as focus).
+- **iPhone usage totals** as one-off reminders through the shared cooldown,
+  dispatcher and voice channel, dropped (never queued) during an incident,
+  the cooldown, a break or outside a session. They open no incident and
+  have no duration.
+- **Phone messages** for Friendly, Strict and Ruthless (episodes,
+  reminders and cumulative-usage lines) and a `phone` list in
+  `custom_messages`. They use the system voice; the 228-line natural-voice
+  catalog is unchanged.
+- **Phone metrics** (analytics schema 2, migrated automatically; v1 still
+  read without writing): Android-monitored time, phone distraction time and
+  episodes, iPhone usage totals and reminders. Shown on their own line in
+  the Focus Report and as new last columns in the CSV export.
+- The paired phone's key in `user_files/profiles/<key>/companion.json`
+  (0600, atomic, never through a link); never in the config, analytics or
+  logs.
+- Tests: a simulated phone over real TLS (`tests/companion_phone.py`), a
+  fake link for Python 3.12, and new link, hub, protocol, integration and
+  Qt tests.
+- `tools/headless/run_companion.py`: the companion in an isolated, headless
+  real Anki with a simulated phone (also in CI on macOS), and
+  `tools/companion_phone_sim.py`, a simulated phone for manual testing
+  (DEVELOPMENT.md rows 113–129). Both are development-only.
+
+### Changed
+- Distraction time while several detectors are active goes to the phone,
+  then to switching away, then to inactivity (sessions without a phone are
+  unchanged).
+- The privacy test allows `socket`/`ssl` in `integration/companion_link.py`
+  only, and checks it only listens locally.
+- The install lifecycle driver builds the old v0.2.0 package without the
+  vendored-file requirement (that version has no vendored code); the new
+  package is checked in full.
+- The settings window no longer reads the stored config every second for
+  the companion status.
+- `docs/PRIVACY.md`, `docs/ANALYTICS.md`, `docs/ARCHITECTURE.md`,
+  `docs/MOBILE.md`, `docs/ROADMAP.md`, `anki_bully/config.md` and the
+  settings window's Privacy tab describe the companion, the key file's
+  limits, and the iPhone limitation (monitoring may continue until a
+  phone-side schedule ends; a proposal, not approved for release).
+
+## Unreleased: Phase 6B.1, transport hardening and session safety (branch `feature/mobile-companion`)
+
+Spikes only; the add-on is unchanged. Results: `docs/MOBILE-6B.md` §9.
+
+### Added
+- iPhone Screen Time spike: the DeviceActivity extension reports each
+  cumulative-usage threshold over the full TLS-PSK protocol, with the device
+  key in a shared Keychain access group (never in shared preferences).
+  Sessions: with the desktop (accountability, or with blocking), a
+  phone-only 15-minute block, Stop; probes for limits, re-arming and
+  extension run time.
+- Prototype: an iPhone `usage` event (cumulative seconds), handled as a
+  point event (deduplicated per session and threshold, at most 64 per
+  session, monitoring shown as `unconfirmed`, never as a heartbeat-backed
+  `active`); `spike_server.py --credentials-file` so a pairing survives a
+  desktop restart; 120 prototype tests (was 111).
+- Windows CI for the listener (`.github/workflows/mobile-spike.yml`, feature
+  branch only): the prototype tests and the listener inside isolated Anki
+  25.7.5 and 26.9.4 on Windows runners, with an outside Python phone client
+  (`mobile/spikes/desktop/python_client.py`, `run_listener_ci.py`).
+- Draft Family Controls distribution entitlement request
+  (`mobile/spikes/apple/ENTITLEMENT-REQUEST.md`); not submitted.
+- Platform event model for 6C (`docs/MOBILE.md` §9.1).
+
+### Changed
+- Android spike: TLS-PSK through Bouncy Castle's documented
+  `org.bouncycastle.tls` API (bctls 1.87) instead of the platform
+  Conscrypt's undocumented duck-typed key manager. Interop 14/14, tamper and
+  impersonation refused, service lifecycle 9/9 on the emulator.
+
+### Measured
+- iPhone: five thresholds (10/30/60/120/180 s) each fire once with ±3 s
+  jitter; use before a session doesn't count; reports from the extension
+  take 75–155 ms (TLS handshake 42–119 ms) at 2–3.4 MB of memory; a desktop
+  restart makes the extension stop monitoring and clear shields itself;
+  strict blocks survive a phone restart and lift at the scheduled end (3 s
+  late) with the app closed; schedules under 15 min are refused; time on
+  the shield screen counts as use.
+- Windows runners (run 51534746894): prototype 120/120, listener 10/10 and
+  client 12/12 on both Anki versions.
+
+### Fixed (spike and tests)
+- iPhone: iOS's late end for a replaced schedule cleared the new session's
+  token (and would have lifted a new block); the extension now acts only on
+  the schedule's planned end.
+- iPhone: the extension reported "permission revoked" because authorization
+  reads `notDetermined` inside extensions; it no longer reports revocation.
+- Tests: a closed-port check timed out on Windows, which retries a refused
+  connect for about 2 s; the timeout is longer and "refused" is still
+  required.
+
+## Unreleased: Phase 6B, mobile connectivity and platform spikes (branch `feature/mobile-companion`)
+
+Device spikes only; the add-on is unchanged (nothing in `anki_bully/`,
+`tests/`, `tools/` or packaging was touched). Results: `docs/MOBILE-6B.md`.
+
+### Added
+
+- `mobile/spikes/`: development-only native clients and drivers:
+  - a Swift Network.framework TLS-PSK client (macOS CLI and an iOS app built
+    and signed without an Xcode project) and a Screen Time app with a
+    DeviceActivity extension (XcodeGen spec);
+  - a Kotlin Android app: the same interop script, and usage-access
+    monitoring in a `connectedDevice` foreground service, driven over adb;
+  - an interop harness with a recording/tampering relay and a fake desktop;
+  - the prototype listener inside a real, isolated, headless Anki.
+- `mobile/prototype/spike_server.py`: the desktop side for those runs.
+
+### Changed (prototype, following the approved 6B decisions)
+
+- The listener exists only while pairing or studying; `study` frames carry a
+  lease (45 s, renewed every 15 s) that phones obey.
+- A confirmed screen-off is `dormant`, not unavailable.
+- One phone per profile; 160-bit pairing secret with a derived offer id and
+  a typed-code alternative to the QR code; local-network peers only.
+- Every connection is a full TLS handshake (fresh server context): Apple's
+  client resumed sessions, which hid which phone was connecting. Regression
+  test added.
+- A closed listener stops listening at once (`shutdown()` before `close()`):
+  on Linux it kept accepting for up to a second and couldn't be reopened on
+  the same port. Regression test added.
+- Prototype tests: 63 → 111.
+
+### Measured on a physical iPhone (with the user)
+
+- Screen Time: signing works after the updated agreement; thresholds down
+  to 10 s fire about 1–2 s late, also with the app closed; the monitor
+  extension reaches the desktop once the app holds local-network
+  permission; shielding, revocation and deletion behave correctly. The
+  spike app gained a local-network check and a short-threshold session.
+
+### Fixed (spike app)
+
+- iPhone runs: the device runner missed the app's "DONE" line, and the
+  interop harness started the study session after pairing, so a fast phone
+  could reconnect while the listener was closed. Measured on an iPhone 17
+  Pro afterwards: 14/14 in three runs.
+
+- The Android spike kept a distraction that began offline open forever
+  after a lease lapse; it now closes it with `cleared` once it can see the
+  app has gone.
+
+## Unreleased: Phase 6A, mobile companion research (branch `feature/mobile-companion`)
+
+Research and an isolated prototype only. The add-on is unchanged; nothing in
+`anki_bully/` was touched, and packages are identical.
+
+### Added
+
+- `docs/MOBILE.md`:
+  - Android and iOS feasibility, with documented, measured and reported
+    evidence kept apart
+  - a transport comparison
+  - QR pairing with TLS external PSKs
+  - protocol v1
+  - threat model and privacy contract
+  - desktop integration plan and a proposed roadmap
+- `mobile/prototype/`: a development-only, standard-library simulator of the
+  link (desktop hub and server, simulated phone, scripted demo) with 63
+  tests. It needs Python 3.13 and is never packaged.
+
 ## Unreleased (Phases 5.2B and 5.2C, natural voice; version still 0.3.0)
 
 Not released. The recordings can't be distributed until Resemble AI confirms

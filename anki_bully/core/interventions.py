@@ -24,6 +24,12 @@ of delivery, for the distraction that is active at that moment.
 - **Escalation (optional).** Counts *incidents* (not interventions) in the
   current review session: level 1, 2, then 3 for the third and later.
   Reminders don't add to it. It never changes the personality.
+- **Phone usage nudges (iPhone, Phase 6C).** A cumulative-use threshold is
+  a point event, not an incident: :meth:`InterventionEngine.nudge` delivers
+  one message only if no incident is open and the cooldown isn't running,
+  and otherwise drops it (never queued). It shares and restarts the global
+  cooldown, so phone and desktop never produce two messages close together,
+  and it doesn't count toward escalation.
 - **Delivery plan.** :func:`plan_delivery` picks channels from settings and
   the current state. Integration only executes the plan.
 
@@ -118,6 +124,8 @@ class InterventionMemory:
 
 class InterventionOutcome(StrEnum):
     INTERVENE = "intervene"
+    DROPPED = "dropped"
+    """A phone usage nudge wasn't delivered (incident open, cooldown, break); never queued."""
     COOLDOWN = "cooldown"
     """A new incident has to wait for the cooldown (reported once per incident)."""
     WAIT = "wait"
@@ -146,6 +154,13 @@ class Intervention:
     """Interventions delivered this review session, including this one."""
     parts: tuple[SpokenPart, ...] = ()
     """``text`` in spoken pieces, so the voice channel can use recordings."""
+    phone_usage_seconds: int | None = None
+    """Set for an iPhone usage nudge: the cumulative-use threshold reached. A nudge has
+    no incident (``incident_id`` is 0) and gets no response-time sample."""
+
+    @property
+    def nudge(self) -> bool:
+        return self.phone_usage_seconds is not None
 
 
 @dataclass(frozen=True)
@@ -209,11 +224,7 @@ class InterventionEngine:
         resolved = self._sync(state)
         if m.incident_id is None or not state.distracted:
             return InterventionDecision(InterventionOutcome.WAIT, resolved_unaddressed=resolved)
-        kind = (
-            DistractionKind.FOCUS_LOSS
-            if DistractionKind.FOCUS_LOSS in state.active
-            else state.active[0]
-        )
+        kind = preferred_kind(state.active)
         remaining = self.cooldown_remaining()
         if m.incident_interventions == 0:
             if remaining > 0:
@@ -234,6 +245,46 @@ class InterventionEngine:
         if self._clock() < due:
             return InterventionDecision(InterventionOutcome.WAIT)
         return self._intervene(state, kind, reminder=True, resolved=resolved)
+
+    def nudge(self, state: DistractionState | None, used_seconds: int) -> InterventionDecision:
+        """An iPhone usage threshold was reached: remind once now, or drop it.
+
+        Dropped (never queued) outside a session, on a break, while an incident
+        is open (it has, or will get, its own message) or during the cooldown.
+        """
+        if not self._settings.enabled:
+            return InterventionDecision(InterventionOutcome.DISABLED)
+        if state is None:
+            return InterventionDecision(InterventionOutcome.DROPPED)
+        resolved = self._sync(state)
+        remaining = self.cooldown_remaining()
+        if state.incident_id is not None or remaining > 0:
+            return InterventionDecision(
+                InterventionOutcome.DROPPED,
+                cooldown_remaining=remaining,
+                incident_id=state.incident_id,
+                resolved_unaddressed=resolved,
+            )
+        m = self._memory
+        message = self._messages.compose_usage(used_seconds)
+        m.last_intervention_at = self._clock()
+        return InterventionDecision(
+            InterventionOutcome.INTERVENE,
+            Intervention(
+                kind=DistractionKind.PHONE,
+                session_id=state.session_id,
+                incident_id=0,
+                incident_count=m.session_incidents,
+                escalation_level=1,
+                personality=self._messages.personality,
+                text=message.text,
+                custom_message=message.custom,
+                session_interventions=m.session_interventions,
+                parts=message.parts,
+                phone_usage_seconds=used_seconds,
+            ),
+            resolved_unaddressed=resolved,
+        )
 
     def end_session(self, *, carry_over: bool = False) -> int | None:
         """The review session ended. Returns an incident that resolved unaddressed.
@@ -312,6 +363,15 @@ class InterventionEngine:
             ),
             resolved_unaddressed=resolved,
         )
+
+
+def preferred_kind(active: tuple[DistractionKind, ...]) -> DistractionKind:
+    """The kind a message is about when several episodes overlap: the most specific first
+    (phone use, then switching away, then inactivity)."""
+    for kind in (DistractionKind.PHONE, DistractionKind.FOCUS_LOSS):
+        if kind in active:
+            return kind
+    return active[0]
 
 
 @dataclass(frozen=True)

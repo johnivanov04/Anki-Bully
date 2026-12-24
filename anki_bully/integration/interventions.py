@@ -143,6 +143,23 @@ class InterventionDispatcher:
         elif decision.intervention is not None:
             self._deliver(decision.intervention)
 
+    def nudge(self, state: DistractionState | None, used_seconds: int) -> None:
+        """An iPhone usage threshold: remind once now, or drop it (never queued)."""
+        decision = self._engine.nudge(state, used_seconds)
+        self._log_resolved(decision.resolved_unaddressed)
+        if decision.intervention is not None:
+            self._deliver(decision.intervention)
+        elif decision.outcome is InterventionOutcome.DROPPED:
+            self._logger.info(
+                "Phone usage reached %d s this session; no reminder (%s).",
+                used_seconds,
+                "an incident is open"
+                if decision.incident_id is not None
+                else "cooldown"
+                if decision.cooldown_remaining > 0
+                else "no review session",
+            )
+
     def on_app_activated(self, session_id: int | None) -> None:
         """Anki is the active application again: show a message held for this moment."""
         deferred, self._deferred = self._deferred, None
@@ -222,13 +239,14 @@ class InterventionDispatcher:
         ):
             channels.append("in-app")
             confirmed = True
-        defer = plan.defer_in_app
+        # A phone-usage reminder is never held for later: it's dropped, not queued.
+        defer = plan.defer_in_app and not intervention.nudge
         if plan.system:
             assert self._notifier is not None
             if self._safely("System notification", self._notifier.notify, NOTIFICATION_TITLE, text):
                 channels.append("system notification")
                 confirmed = True
-            else:
+            elif not intervention.nudge:
                 defer = True
         if defer:
             channels.append("held until Anki is active")
@@ -251,8 +269,21 @@ class InterventionDispatcher:
                 confirmed=confirmed,
                 held=defer,
                 anki_active=anki_active,
+                nudge=intervention.nudge,
             )
         )
+        if intervention.nudge:
+            self._logger.info(
+                "Phone usage reminder in review session %d (%s, %s%s; usage %d s this "
+                "session): %s.",
+                intervention.session_id,
+                intervention.kind,
+                intervention.personality,
+                ", custom message" if intervention.custom_message else "",
+                intervention.phone_usage_seconds or 0,
+                ", ".join(channels) or "no delivery channel enabled",
+            )
+            return
         if intervention.reminder:
             timing = f", reminder {intervention.reminder}"
         elif intervention.after_cooldown:

@@ -72,6 +72,7 @@ class SessionObserver(Protocol):
     def break_started(self) -> None: ...
     def session_ended(self, reason: EndReason) -> None: ...
     def profile_opened(self) -> None: ...
+    def phone_usage(self, used_seconds: int) -> None: ...
     def profile_closing(self) -> None:
         """The profile is closing: save what's pending. Called before the history is cleared."""
 
@@ -115,6 +116,7 @@ class ReviewSessionController:
         self._interventions = interventions
         self._show_notice = show_notice
         self._observer = observer
+        self._phone_monitored = False
         if breaks is not None and breaks.active(tracker.clock()):
             tracker.suspend_detection()  # a break survives reconfiguration
 
@@ -300,6 +302,58 @@ class ReviewSessionController:
         else:
             self._logger.debug("Brief focus change (%.1f s) ignored.", away)
 
+    # -- Phone companion (main thread; see integration/companion.py) ----------
+
+    def phone_distraction(self, started_at: float) -> None:
+        """The paired Android phone reports distracting app use since ``started_at``."""
+        tracker = self._tracker
+        if not tracker.is_active or tracker.detection_suspended:
+            return
+        elapsed = max(0.0, tracker.clock() - started_at)
+        event = tracker.record_distraction(
+            DistractionKind.PHONE, elapsed, 0.0, ThresholdSource.COMPANION
+        )
+        if event is None:
+            return
+        self._log_distraction(event)
+        for listener in self._listeners:
+            try:
+                listener(event)
+            except Exception:
+                self._logger.exception("Distraction listener failed.")
+        self._notify(functools.partial(_report_distraction, event=event))
+        self._observe()
+        if self._interventions is not None:
+            try:
+                self._interventions.on_tick(tracker.distraction_state())
+            except Exception:
+                self._logger.exception("Intervention failed.")
+
+    def phone_episode_ended(self) -> None:
+        """The phone episode is over: cleared, or the phone can no longer tell."""
+        if self._tracker.end_distraction(DistractionKind.PHONE):
+            self._logger.info("Phone distraction episode ended.")
+            self._observe()
+
+    def phone_usage(self, used_seconds: int) -> None:
+        """An iPhone usage threshold (cumulative use this session): a point event."""
+        tracker = self._tracker
+        if not tracker.is_active or tracker.detection_suspended:
+            return
+        self._notify(lambda o: o.phone_usage(used_seconds))
+        if self._interventions is not None:
+            try:
+                self._interventions.nudge(tracker.distraction_state(), used_seconds)
+            except Exception:
+                self._logger.exception("Intervention failed.")
+
+    def set_phone_monitored(self, monitored: bool) -> None:
+        """Whether a paired Android phone confirms it can observe phone use right now."""
+        if monitored == self._phone_monitored:
+            return
+        self._phone_monitored = monitored
+        self._observe()  # the time so far is accounted under the previous observation
+
     # -- Timer --------------------------------------------------------------
 
     def on_timer_tick(self) -> None:
@@ -386,6 +440,7 @@ class ReviewSessionController:
             on_break=tracker.detection_suspended,
             distracted_by=state.active if state is not None and state.distracted else (),
             in_anki_dialog=self._in_anki_dialog() if in_dialog is None else in_dialog,
+            phone_monitored=self._phone_monitored,
         )
 
     def _observe(self, in_dialog: bool | None = None) -> None:
@@ -460,7 +515,9 @@ class ReviewSessionController:
                 f"focus loss: Anki not active for {event.elapsed_seconds:.1f} s "
                 f"(grace {event.threshold_seconds:g} s"
             )
-        else:  # future kinds, e.g. companion-app signals
+        elif event.kind is DistractionKind.PHONE:
+            detail = f"phone: distracting apps for {event.elapsed_seconds:.1f} s (paired phone"
+        else:  # future kinds
             detail = f"{event.kind}: {event.elapsed_seconds:.1f} s ("
         self._logger.info(
             "Distraction incident %d in review session %d%s: %s, phase=%s).",

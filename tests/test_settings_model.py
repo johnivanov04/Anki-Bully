@@ -23,6 +23,7 @@ from anki_bully.core.config import (
 from anki_bully.core.distraction import DistractionKind
 from anki_bully.core.messages import (
     MESSAGES,
+    PHONE_MESSAGES,
     CustomMessages,
     MessagePicker,
     Personality,
@@ -58,9 +59,16 @@ EVERY_OPTION: dict[str, Any] = {
     "voice_interventions": True,
     "voice_volume": 0.35,
     "voice_type": "natural",
-    "custom_messages": {"inactivity": ["Idle!"], "focus_loss": ["Back!"], "any": ["Focus."]},
+    "custom_messages": {
+        "inactivity": ["Idle!"],
+        "focus_loss": ["Back!"],
+        "any": ["Focus."],
+        "phone": ["Phone!"],
+    },
     "analytics_enabled": True,
     "persist_adaptive_history": True,
+    "mobile_companion": True,
+    "mobile_companion_port": 50123,
 }
 
 
@@ -111,6 +119,8 @@ def _different(name: str, value: Any) -> Any:
         return not value
     if isinstance(value, VoiceType):
         return next(v.value for v in VoiceType if v is not value)
+    if name == "mobile_companion_port":
+        return value + 1
     low, high = NUMBER_RANGES[name]
     return high if value != high else low
 
@@ -217,7 +227,7 @@ def test_unknown_keys_are_preserved_when_saving() -> None:
 
 
 def test_custom_categories_map_to_config_keys() -> None:
-    assert list(CUSTOM_CATEGORY_LABELS) == ["any", "inactivity", "focus_loss"]
+    assert list(CUSTOM_CATEGORY_LABELS) == ["any", "inactivity", "focus_loss", "phone"]
     session = SettingsSession(defaults_raw())
     session.add_custom("any", "A")
     session.add_custom("inactivity", "I")
@@ -236,7 +246,7 @@ def test_add_edit_remove_custom_messages() -> None:
     assert session.custom("inactivity") == ["  uno  "]
     assert session.custom_messages().inactivity == ("uno",)
     with pytest.raises(KeyError):
-        session.add_custom("phone", "x")
+        session.add_custom("watch", "x")
 
 
 def test_blank_custom_messages_are_dropped_not_errors() -> None:
@@ -306,9 +316,9 @@ def test_previews_come_from_the_real_library(
     personality: Personality, kind: DistractionKind
 ) -> None:
     preview = MessagePreview(personality, rng=random.Random(1))
-    library = MESSAGES[personality][kind]
+    library = MESSAGES[personality].get(kind) or PHONE_MESSAGES[personality]
     seen: list[str] = []
-    for _ in range(6):  # 18 draws cover the 16-message library
+    for _ in range(6):  # 18 draws cover the 15- or 16-message library
         batch = preview.samples(kind, 3)
         assert len(batch) == 3
         assert len({m.text for m in batch}) == 3
@@ -395,6 +405,13 @@ MULTIMEDIA_ALLOWED = {"QMediaPlayer", "QAudioOutput", "QAudioDevice"}
 """``QAudioDevice`` only default-constructed: "the default output" (no device listing)."""
 
 
+NETWORK_MODULE = PACKAGE / "integration" / "companion_link.py"
+"""The only module allowed network access (Phase 6C): the phone companion's local
+listener. It may import ``socket`` and ``ssl`` and nothing else from the network list;
+:func:`test_the_companion_link_only_listens_locally` restricts what it does with them."""
+NETWORK_ALLOWED = {"socket", "ssl"}
+
+
 STORAGE_MODULE = PACKAGE / "core" / "storage.py"
 """The only module allowed to touch files (local data under ``user_files``, Phase 5)."""
 FILE_MODULES = {"sqlite3", "shutil", "tempfile", "dbm", "shelve", "pickle"}
@@ -406,11 +423,14 @@ def test_privacy_claims_hold_in_the_code(path: Path) -> None:
     """No network, camera, microphone, screen capture or subprocesses anywhere, and
     file access only in the storage module."""
     may_touch_files = path == STORAGE_MODULE
+    allowed_network = NETWORK_ALLOWED if path == NETWORK_MODULE else set()
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 assert not alias.name.startswith(MULTIMEDIA), alias.name
+                if alias.name in allowed_network:
+                    continue
                 assert alias.name.split(".")[0] not in FORBIDDEN_MODULES, alias.name
                 assert alias.name not in FORBIDDEN_MODULES, alias.name
                 if not may_touch_files:
@@ -432,6 +452,64 @@ def test_privacy_claims_hold_in_the_code(path: Path) -> None:
             assert name not in FORBIDDEN_NAMES, name
             if not may_touch_files:
                 assert name not in FILE_NAMES, f"{path.name} touches files ({name})"
+
+
+def _calls(tree: ast.AST) -> list[tuple[str, ast.Call]]:
+    return [
+        (
+            node.func.attr
+            if isinstance(node.func, ast.Attribute)
+            else getattr(node.func, "id", ""),
+            node,
+        )
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+    ]
+
+
+def test_the_companion_link_only_listens_locally() -> None:
+    """The network exception is as narrow as it can be: the companion link accepts
+    connections on one local address; it never connects out, resolves names, sends
+    datagrams or speaks HTTP. Its one ``connect`` is the route probe in
+    ``local_address`` (a UDP socket that finds the LAN address and sends nothing)."""
+    tree = ast.parse(NETWORK_MODULE.read_text(encoding="utf-8"))
+    banned = {
+        "create_connection",
+        "sendto",
+        "sendmsg",
+        "getaddrinfo",
+        "gethostbyname",
+        "gethostbyname_ex",
+        "gethostbyaddr",
+        "getfqdn",
+        "urlopen",
+        "HTTPConnection",
+        "socketpair",
+        "fromfd",
+        "connect_ex",
+        "load_verify_locations",
+        "set_default_verify_paths",
+        "load_default_certs",
+        "create_default_context",
+    }
+    for name, _call in _calls(tree):
+        assert name not in banned, name
+    probes = [
+        fn
+        for fn in ast.walk(tree)
+        if isinstance(fn, ast.FunctionDef) and any(name == "connect" for name, _ in _calls(fn))
+    ]
+    assert [fn.name for fn in probes] == ["local_address"]
+    probe_source = ast.unparse(probes[0])
+    assert "SOCK_DGRAM" in probe_source
+    assert "send" not in probe_source
+    servers = [call for name, call in _calls(tree) if name == "create_server"]
+    assert len(servers) == 1  # one listener, bound to the chosen local address
+    # Nothing outside the companion modules may import it.
+    for path in PACKAGE.rglob("*.py"):
+        if path.name in ("companion_link.py", "companion.py"):
+            continue
+        assert "companion_link" not in path.read_text(encoding="utf-8"), path.name
 
 
 def test_storage_stays_inside_user_files() -> None:

@@ -134,3 +134,11 @@ jobs:
         run: |
           SITE=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
           python tools/headless/run_install.py "$SITE" "$RUNNER_TEMP/anki-bully-install"
+      - name: Phone companion in a real Anki (simulated phone over local TLS)
+        # tools/headless/run_companion.py: pairing, review, phone episode, break, unpair and
+        # removal, with a synthetic phone on the runner's own private address.
+        run: |
+          SITE=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+          python tools/headless/run_companion.py "$SITE" "$RUNNER_TEMP/anki-bully-companion" \
+            2>&1 | tee companion.log
+          grep -q "^\[driver\] [0-9]* passed, 0 failed" companion.log

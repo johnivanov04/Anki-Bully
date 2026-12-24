@@ -12,6 +12,11 @@ categories always add up to the session's total duration. Durations come
 from the monotonic clock. The wall clock is read once per record, for its
 local calendar date.
 
+Phone companion metrics (Phase 6C) are separate and never change the five
+categories: monitored time is a subset of eligible time, Android phone use
+is distraction time attributed to the phone, and iPhone usage thresholds
+are bare counts with no duration (docs/ANALYTICS.md, Phone companion).
+
 Records hold timings, counts, a date and fixed labels only: no card IDs,
 card content, deck names, application names or message text.
 """
@@ -77,6 +82,9 @@ class Observation:
     distracted_by: tuple[DistractionKind, ...] = ()
     """Active detector episodes of an open incident (empty when not distracted)."""
     in_anki_dialog: bool = False
+    phone_monitored: bool = False
+    """A paired Android phone confirms it can observe phone use (monitoring active, or
+    the screen confirmed off). Unknown or unavailable monitoring is ``False``."""
 
     @property
     def category(self) -> Category:
@@ -90,11 +98,13 @@ class Observation:
 
     @property
     def kind(self) -> DistractionKind | None:
-        """The detector distraction time is attributed to (switching away first)."""
+        """The detector distraction time is attributed to: phone use, then switching away,
+        then inactivity (sessions without a phone are attributed as before)."""
         if not self.distracted_by:
             return None
-        if DistractionKind.FOCUS_LOSS in self.distracted_by:
-            return DistractionKind.FOCUS_LOSS
+        for kind in (DistractionKind.PHONE, DistractionKind.FOCUS_LOSS):
+            if kind in self.distracted_by:
+                return kind
         return self.distracted_by[0]
 
 
@@ -111,6 +121,8 @@ class DeliveryReport:
     held: bool
     """The in-app notice is held until Anki is active again."""
     anki_active: bool
+    nudge: bool = False
+    """An iPhone usage nudge: counted on its own, never as an intervention or a sample."""
 
 
 @dataclass(frozen=True)
@@ -148,6 +160,14 @@ class SessionRecord:
     reminders: int
     interventions_confirmed: int
     responses: tuple[ResponseRecord, ...] = field(default_factory=tuple)
+    phone_monitored_seconds: float = 0.0
+    """Eligible time during which a paired Android phone confirmed monitoring."""
+    phone_thresholds: int = 0
+    """iPhone cumulative-usage thresholds reached (point events, no duration)."""
+    phone_max_used_seconds: int = 0
+    """The largest of those thresholds (cumulative use of the picked apps)."""
+    phone_nudges: int = 0
+    """Messages delivered for iPhone thresholds (not counted in ``interventions``)."""
 
     def time(self, category: Category) -> float:
         return self.seconds.get(category, 0.0)
@@ -162,6 +182,7 @@ class SessionRecord:
             self.review_attempts
             or self.incidents
             or self.interventions
+            or self.phone_thresholds
             or self.total_seconds >= MIN_SAVED_SECONDS
         )
 
@@ -194,6 +215,10 @@ class SessionRecorder:
         self._interventions = 0
         self._reminders = 0
         self._confirmed = 0
+        self._phone_monitored = 0.0
+        self._phone_thresholds = 0
+        self._phone_max_used = 0
+        self._phone_nudges = 0
         self._responses: list[ResponseRecord] = []
         self._pending: _Pending | None = None
         self._keys: dict[tuple[int, int], int] = {}
@@ -222,10 +247,12 @@ class SessionRecorder:
         current = self._observation
         category = current.category
         if elapsed > MAX_OBSERVATION_GAP_SECONDS and not (
-            category is Category.BREAK or current.kind is DistractionKind.FOCUS_LOSS
+            category is Category.BREAK or DistractionKind.FOCUS_LOSS in current.distracted_by
         ):
             category = Category.UNOBSERVABLE
         self._seconds[category] += elapsed
+        if current.phone_monitored and category in (Category.FOCUSED, Category.DISTRACTED):
+            self._phone_monitored += elapsed
         if category is Category.DISTRACTED:
             kind = current.kind
             assert kind is not None
@@ -272,7 +299,15 @@ class SessionRecorder:
         if self._pending is not None:
             self._finish(self._pending, ResponseOutcome.BREAK)
 
+    def phone_usage(self, used_seconds: int) -> None:
+        """An iPhone usage threshold was reached this session (the hub deduplicates)."""
+        self._phone_thresholds += 1
+        self._phone_max_used = max(self._phone_max_used, used_seconds)
+
     def delivery(self, now: float, report: DeliveryReport) -> None:
+        if report.nudge:
+            self._phone_nudges += 1
+            return
         self._interventions += 1
         self._reminders += report.reminder
         if not report.confirmed:
@@ -355,4 +390,8 @@ class SessionRecorder:
             reminders=self._reminders,
             interventions_confirmed=self._confirmed,
             responses=tuple(self._responses),
+            phone_monitored_seconds=self._phone_monitored,
+            phone_thresholds=self._phone_thresholds,
+            phone_max_used_seconds=self._phone_max_used,
+            phone_nudges=self._phone_nudges,
         )

@@ -93,6 +93,10 @@ when the `aqt` package is installed for type hints.
   Qt-free and go straight to the shared delivery channels.
 - `analytics.py` (Phase 5): `ProfileData`, the open profile's local data
   (focus analytics and remembered timings), and the storage `Worker`. Qt-free.
+- `companion_link.py`, `companion.py`, `pairing_window.py` (Phase 6C): the
+  phone companion's TLS listener (the only module allowed `socket`/`ssl`),
+  the service that ties it to the add-on's lifecycle, and the pairing
+  window. See [Phone companion](#phone-companion-phase-6c).
 - `report_window.py` (Phase 5): the native Focus Report. `layout.py` holds
   the layout helpers it shares with the settings window, and
   `data_actions.py` the export/delete/reset confirmations both use.
@@ -208,6 +212,12 @@ session ends, the profile closes, or the add-on is reconfigured.
 - `breaks.py`: `BreakTimer`, a single deadline that takes `now` as an
   argument so one instance can outlive reconfiguration.
 - `common.py`: the shared `Clock` and `ReviewPhase` types.
+- `companion_protocol.py`, `companion_pairing.py`, `companion_hub.py`
+  (Phase 6C): the phone companion's message schemas, pairing offers and
+  key derivation, and the pure state machine for the paired phone
+  (authentication results, replay and duplicate rejection, sessions,
+  leases, monitoring status). No sockets and no threads; see
+  [Phone companion](#phone-companion-phase-6c).
 
 ### Adaptive inactivity detection
 
@@ -929,14 +939,72 @@ folder.
 | Salted hash of the profile name for folders | Profiles stay separate, and the folder neither reveals the name nor links the same name across computers. |
 | `user_files` (not the Anki profile folder) | Preserved on add-on updates, never synced, removed with the add-on, and never anywhere near the collection. |
 
-## Future: mobile companions (Phases 6–8)
+## Phone companion (Phase 6C)
 
-`mobile/` will hold Android and iOS apps. The planned boundary: phones send
-only minimal, content-free events (for example `{"type": "distraction",
-"ts": ...}`) to the desktop add-on over the local network after explicit
-pairing, with no cloud relay required. The protocol will be specified as a
-versioned document before either side is implemented, and its parsing will
-live in `core/` so it can be tested without Anki.
+Off by default (`mobile_companion`). With it off, `addon.py` never creates
+the service, so no socket exists. The design and its research are in
+[MOBILE.md](MOBILE.md) (§15 is the as-built summary), the measurements in
+[MOBILE-6B.md](MOBILE-6B.md), and the metrics in [ANALYTICS.md](ANALYTICS.md).
+
+```
+ phone ──TLS 1.2 ECDHE-PSK──▶ CompanionLink (worker threads; integration/companion_link.py)
+                                  │ authenticated frames, under the link's lock
+                                  ▼
+                             CompanionHub (core/companion_hub.py, pure)
+                                  │ PhoneSignal (+ study generation)
+                                  ▼ bounded queue (64) → mw.taskman.run_on_main
+                             CompanionService (integration/companion.py)
+                                  ▼
+          ReviewSessionController.phone_distraction / phone_episode_ended / phone_usage
+                 │                                          │
+   tracker.record_distraction(PHONE)               InterventionEngine.nudge
+   (opens or joins the incident)                   (one reminder or dropped)
+                 └──────────────▶ dispatcher / VoiceChannel (shared) ◀┘
+```
+
+- **Threads.** Accepting, handshakes and reading run on the link's worker
+  threads; nothing there touches Qt or Anki. Signals reach the main thread
+  only through `mw.taskman.run_on_main`, from a queue of at most 64. Each
+  carries the study generation it was produced under; any study-state
+  change bumps the generation, so a signal queued before a break, a session
+  end or a profile switch is dropped on arrival.
+- **Anki's `ssl`.** Importing `aqt` replaces `ssl.SSLContext` (truststore).
+  The link builds a **fresh** context per connection from the original
+  stdlib class (found through the MRO), sets no global or default state,
+  and uses PSK callbacks only (Python 3.13+, as bundled with Anki 25.07+).
+  A fresh context per connection also prevents TLS session resumption,
+  which would skip the PSK callback. If the callbacks are missing, the
+  service reports "This version of Anki can't run the phone companion" and
+  stays off.
+- **Listener lifetime.** `CompanionService.observe()` (called by the
+  router on session start, break changes and session end) keeps the link
+  listening only while pairing or studying off a break. The pairing window
+  holds the listener open while a confirmation is pending.
+- **Settings restarts.** `apply_config()` wraps a tracking reinstall in
+  `begin_reconfigure()`/`end_reconfigure()`: the phone keeps its session
+  token, and an open Android episode is re-emitted into the new tracker
+  with its original start, instead of being counted as a new one.
+- **Lifecycle hooks.** No new `gui_hooks`. The service is started by
+  `_apply_companion()` (from `_install`, `apply_config` and
+  `profile_did_open`) and stopped by `_stop_companion()` (from
+  `teardown()`, `profile_will_close`, `addon_manager_will_install_addon`,
+  and when the setting is turned off). `addon_manager_did_install_addon`
+  starts it again. `SessionObserver` gains `phone_usage`.
+- **Credentials.** `core/storage.py` reads and writes
+  `profiles/<key>/companion.json` (0600, atomic, no links followed). The
+  service loads it when it starts and deletes it on Unpair or when the
+  phone unpairs itself. Saving runs on the link's thread during pairing
+  (one small file, before the phone is told it's paired); a failure aborts
+  the pairing.
+- **QR codes.** `vendor/qrcodegen.py` (Nayuki, MIT, 1.8.0), byte-identical
+  to the PyPI wheel. `tools/package_addon.py` refuses to build or accept a
+  package whose copy differs from the recorded SHA-256. It's the add-on's
+  only third-party code; `vendor/__init__.py` records its provenance.
+- **Privacy test.** `tests/test_settings_model.py` allows `socket` and
+  `ssl` in `integration/companion_link.py` only, and checks that it only
+  listens: exactly one `create_server`, no `create_connection`, `sendto`,
+  `getaddrinfo` or HTTP, and `connect` only inside `local_address()` (a
+  UDP route probe that sends nothing).
 
 ## Known limitations (Phase 2)
 

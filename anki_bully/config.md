@@ -71,9 +71,28 @@ here are picked up by an open settings window.
   uses the system voice too.
 - `custom_messages`: your own messages, as lists of text (up to 50 per list,
   200 characters each): `"inactivity"` for inactivity, `"focus_loss"` for
-  switching away, `"any"` for both. They're mixed into the chosen
-  personality's messages, or used alone with `"personality": "custom"`.
-  Example: `{"inactivity": ["Eyes on the card."], "focus_loss": [], "any": []}`
+  switching away, `"phone"` for the phone companion, `"any"` for all of them.
+  They're mixed into the chosen personality's messages, or used alone with
+  `"personality": "custom"`. A `"phone"` message is also used, word for word,
+  when an iPhone reports app use this session.
+  Example: `{"inactivity": ["Eyes on the card."], "focus_loss": [], "any": [], "phone": []}`
+
+*Phone companion (off by default; in development, no phone app is released yet)*
+
+- `mobile_companion` (`true`/`false`, default `false`): let one paired phone
+  with the Anki Bully app report distracting app use during reviews, over your
+  local network only (no cloud, no account). An Android phone reports when you
+  open and stop using apps you picked on it; an iPhone reports only when those
+  apps reach a total time this session. No app names, websites or content are
+  sent. While it's on, Anki listens for the phone only while you review or
+  pair; when it's `false`, nothing listens. Pair in Settings → Detection.
+- `mobile_companion_port` (whole number from 1024 to 65535, default `47800`):
+  the local network port Anki listens on while you review or pair. Change it
+  only if another program uses it.
+
+The pairing key is saved in this profile's folder under `user_files`
+(readable only by your user account where the system supports it), never in
+this config; unpairing deletes it.
 
 *Your data (both off by default, independent of each other)*
 
@@ -88,7 +107,7 @@ here are picked up by an open settings window.
   learned question and answer timings (bare durations) when Anki restarts.
   When `false`, they're kept in memory only, and any saved copy is deleted.
 
-Both are stored in the add-on's `user_files` folder, one folder per profile.
+Analytics and remembered timings are stored in the add-on's `user_files` folder, one folder per profile.
 Anki doesn't sync that folder, and removes it with the add-on.
 
 *Breaks:* **Tools → Anki Bully** starts a 1-, 5- or 10-minute break, during

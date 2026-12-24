@@ -600,10 +600,60 @@ def test_unreported_focus_loss_detection_has_no_episode() -> None:
 
 def test_external_kinds_stay_active_until_the_incident_closes(env: Env) -> None:
     card = env.new_card()
-    phone: DistractionKind = "phone"  # type: ignore[assignment]
-    env.tracker.record_distraction(phone, 1.0, 1.0)
+    watch: DistractionKind = "watch"  # type: ignore[assignment]  # a kind without its own end
+    env.tracker.record_distraction(watch, 1.0, 1.0)
     state = env.tracker.distraction_state()
     assert state is not None
-    assert state.active == (phone,)
+    assert state.active == (watch,)
     env.tracker.answer_shown(card)
     assert env.tracker.distraction_state() == DistractionState(1, None, ())
+
+
+# -- Phone companion episodes (Phase 6C) ------------------------------------------------------
+
+PHONE = DistractionKind.PHONE
+
+
+def test_a_phone_episode_keeps_the_incident_open_through_review_activity(env: Env) -> None:
+    card = env.new_card()
+    env.wait(2)
+    event = env.tracker.record_distraction(PHONE, 1.0, 0.0)
+    assert event is not None
+    assert event.new_incident
+    env.tracker.answer_shown(card)  # the user may grade while scrolling the phone
+    state = env.tracker.distraction_state()
+    assert state is not None
+    assert state.incident_id == 1
+    assert state.active == (PHONE,)
+    assert env.tracker.end_distraction(PHONE)
+    assert env.tracker.distraction_state() == DistractionState(1, None, ())
+
+
+def test_ending_the_phone_episode_keeps_a_desktop_episode_open(env: Env) -> None:
+    env.new_card()
+    env.tracker.app_deactivated()
+    env.wait(6)  # focus loss detected after the grace period
+    env.tracker.record_distraction(PHONE, 0.0, 0.0)
+    state = env.tracker.distraction_state()
+    assert state is not None
+    assert set(state.active) == {DistractionKind.FOCUS_LOSS, PHONE}
+    assert state.incident_id == 1  # one incident for both
+    assert env.tracker.end_distraction(PHONE)
+    state = env.tracker.distraction_state()
+    assert state is not None
+    assert state.incident_id == 1
+    assert state.active == (DistractionKind.FOCUS_LOSS,)
+
+
+def test_ending_an_episode_that_isnt_active_does_nothing(env: Env) -> None:
+    assert not env.tracker.end_distraction(PHONE)  # no session
+    env.new_card()
+    assert not env.tracker.end_distraction(PHONE)
+    assert not env.tracker.external_active(PHONE)
+
+
+def test_no_phone_episode_during_a_break(env: Env) -> None:
+    env.new_card()
+    env.tracker.suspend_detection()
+    assert env.tracker.record_distraction(PHONE, 1.0, 0.0) is None
+    assert not env.tracker.external_active(PHONE)

@@ -203,7 +203,11 @@ def test_comparison_with_the_previous_period(window: ReportWindow, source: Sourc
 
 def test_breakdown_responses_and_learning(window: ReportWindow, source: Source) -> None:
     bars = {kind: bar.value() for kind, (_text, bar) in window._kind_rows.items()}
-    assert bars == {FL: 75, IA: 25}
+    assert bars == {FL: 75, IA: 25, DistractionKind.PHONE: 0}
+    phone_row, phone_bar = window._optional_rows[DistractionKind.PHONE]
+    assert not phone_row.isVisible()  # no phone data: no phone row
+    assert not phone_bar.isVisible()
+    assert not window._phone.isVisible()
     assert window._kind_rows[FL][0].text() == "9 episodes · 7m 30s"
     assert window._resume.text() == "Back to reviewing: median 30s (5 samples)."
     assert "median 15s (5 samples)" in window._return.text()
@@ -495,3 +499,29 @@ def test_every_qt_style_fits_large_text_at_the_minimum_size(
     finally:
         win.close()
         app.setStyle(previous)
+
+
+def test_phone_numbers_are_described_apart_from_the_desktops() -> None:
+    from dataclasses import replace
+
+    from anki_bully.core.report import Totals, totals
+
+    plain = row(TODAY)
+    assert report_window.describe_phone(totals([plain])) == ""
+    phone = replace(
+        plain,
+        distracted_by_kind={**plain.distracted_by_kind, DistractionKind.PHONE: 90.0},
+        episodes={**plain.episodes, DistractionKind.PHONE: 2},
+        phone_monitored_seconds=1200.0,
+        phone_thresholds=3,
+        phone_max_used_seconds=120,
+        phone_nudges=2,
+    )
+    text = report_window.describe_phone(totals([phone]))
+    assert isinstance(totals([phone]), Totals)
+    assert text.startswith("Phone companion: ")
+    assert "watched 20m" in text
+    assert "2 episodes" in text
+    assert "3 times" in text
+    assert "highest 2m" in text
+    assert "2 reminders" in text

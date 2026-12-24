@@ -40,6 +40,7 @@ from anki_bully.core.storage import (
 DAY = date(2026, 3, 10)
 ALL = DateRange(None, date(2100, 1, 1))
 FL, IA = DistractionKind.FOCUS_LOSS, DistractionKind.INACTIVITY
+PH = DistractionKind.PHONE
 
 
 def record(
@@ -93,9 +94,9 @@ def test_session_round_trip(store: AnalyticsStore) -> None:
     assert row.total_seconds == 760
     assert row.seconds[Category.FOCUSED] == 600
     assert row.seconds[Category.UNOBSERVABLE] == 10
-    assert row.distracted_by_kind == {FL: 70.0, IA: 30.0}
+    assert row.distracted_by_kind == {FL: 70.0, IA: 30.0, PH: 0.0}
     assert (row.review_attempts, row.incidents, row.interventions) == (42, 3, 4)
-    assert row.episodes == {FL: 2, IA: 2}
+    assert row.episodes == {FL: 2, IA: 2, PH: 0}
     assert (row.reminders, row.interventions_confirmed) == (1, 3)
     responses = store.responses(ALL)
     assert [(r.outcome, r.resume_seconds, r.return_seconds, r.was_away) for r in responses] == [
@@ -185,12 +186,16 @@ def test_older_schemas_are_migrated_in_a_transaction(
     store.close()
     applied: list[int] = []
 
-    def to_v2(conn: sqlite3.Connection) -> None:
-        applied.append(2)
+    current = storage.ANALYTICS_SCHEMA_VERSION
+    future = current + 1
+
+    def to_future(conn: sqlite3.Connection) -> None:
+        applied.append(future)
         conn.execute("ALTER TABLE sessions ADD COLUMN future REAL")
 
-    monkeypatch.setattr(AnalyticsStore, "schema_version", 2)
-    monkeypatch.setattr(AnalyticsStore, "migrations", {1: to_v2})
+    monkeypatch.setattr(AnalyticsStore, "schema_version", future)
+    monkeypatch.setattr(AnalyticsStore, "migrations", {current: to_future})
+    monkeypatch.setattr(AnalyticsStore, "readable_versions", frozenset())
     before = store.path.read_bytes()
     reader = AnalyticsStore(store.path)
     assert reader.sessions(ALL) == [], "reading never migrates"
@@ -199,9 +204,9 @@ def test_older_schemas_are_migrated_in_a_transaction(
     migrated = AnalyticsStore(store.path)
     migrated.save_session(record(), None)  # the first write migrates
     assert len(migrated.sessions(ALL)) == 2
-    assert applied == [2]
+    assert applied == [future]
     conn = sqlite3.connect(store.path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == future
     conn.close()
 
 
@@ -215,15 +220,16 @@ def test_a_failed_migration_changes_nothing(
         conn.execute("ALTER TABLE sessions ADD COLUMN half REAL")
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(AnalyticsStore, "schema_version", 2)
-    monkeypatch.setattr(AnalyticsStore, "migrations", {1: broken})
+    current = storage.ANALYTICS_SCHEMA_VERSION
+    monkeypatch.setattr(AnalyticsStore, "schema_version", current + 1)
+    monkeypatch.setattr(AnalyticsStore, "migrations", {current: broken})
     with pytest.raises(StorageError):
         AnalyticsStore(store.path).save_session(record(), None)
     monkeypatch.undo()
     conn = sqlite3.connect(store.path)
     columns = [r[1] for r in conn.execute("PRAGMA table_info(sessions)")]
     assert "half" not in columns
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == current
     conn.close()
     assert len(AnalyticsStore(store.path).sessions(ALL)) == 1
 
@@ -575,3 +581,135 @@ def test_a_data_folder_that_isnt_a_folder_is_an_error_everywhere(tmp_path: Path)
     for create in (False, True):
         with pytest.raises(StorageError, match="isn't a folder"):
             profile_dir(user_files, "User 1", create=create)
+
+
+# -- Schema 2 (Phase 6C phone columns) ------------------------------------------------------------
+
+# Schema 1 as released in v0.3.0, written out literally so the migration is tested
+# against the real old layout rather than one derived from today's code.
+V1_SCHEMA = """
+CREATE TABLE sessions (
+    id INTEGER PRIMARY KEY,
+    local_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    end_reason TEXT,
+    total_seconds REAL NOT NULL DEFAULT 0, focused_seconds REAL NOT NULL DEFAULT 0,
+    distracted_seconds REAL NOT NULL DEFAULT 0, break_seconds REAL NOT NULL DEFAULT 0,
+    excluded_seconds REAL NOT NULL DEFAULT 0, unobservable_seconds REAL NOT NULL DEFAULT 0,
+    distracted_inactivity_seconds REAL NOT NULL DEFAULT 0,
+    distracted_focus_loss_seconds REAL NOT NULL DEFAULT 0,
+    longest_focus_seconds REAL NOT NULL DEFAULT 0,
+    review_attempts INTEGER NOT NULL DEFAULT 0, incidents INTEGER NOT NULL DEFAULT 0,
+    episodes_inactivity INTEGER NOT NULL DEFAULT 0, episodes_focus_loss INTEGER NOT NULL DEFAULT 0,
+    interventions INTEGER NOT NULL DEFAULT 0, reminders INTEGER NOT NULL DEFAULT 0,
+    interventions_confirmed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX sessions_by_date ON sessions (local_date);
+CREATE TABLE responses (
+    session_id INTEGER NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    was_away INTEGER NOT NULL,
+    resume_seconds REAL,
+    return_seconds REAL
+);
+CREATE INDEX responses_by_session ON responses (session_id);
+INSERT INTO sessions (local_date, status, end_reason, total_seconds, focused_seconds,
+    distracted_seconds, distracted_inactivity_seconds, longest_focus_seconds, review_attempts,
+    incidents, episodes_inactivity, interventions, interventions_confirmed)
+VALUES ('2026-03-10', 'complete', 'left_review', 700, 640, 60, 60, 300, 25, 1, 1, 1, 1);
+PRAGMA user_version = 1;
+"""
+
+
+def _v1_database(path: Path) -> None:
+    conn = sqlite3.connect(path)
+    conn.executescript(V1_SCHEMA)
+    conn.close()
+
+
+def test_a_v1_database_is_read_as_is_and_migrated_on_the_first_write(tmp_path: Path) -> None:
+    path = tmp_path / ANALYTICS_FILE
+    _v1_database(path)
+    before = path.read_bytes()
+    reader = AnalyticsStore(path)
+    (old,) = reader.sessions(ALL)
+    reader.close()
+    assert path.read_bytes() == before  # reading never migrates
+    assert old.review_attempts == 25
+    assert old.distracted_by_kind[PH] == 0
+    assert old.episodes[PH] == 0
+    assert (old.phone_monitored_seconds, old.phone_thresholds, old.phone_nudges) == (0, 0, 0)
+    writer = AnalyticsStore(path)
+    writer.save_session(record(), None)
+    rows = writer.sessions(ALL)
+    writer.close()
+    assert len(rows) == 2
+    assert rows[0] == old  # nothing about the old session changed
+    conn = sqlite3.connect(path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == storage.ANALYTICS_SCHEMA_VERSION
+    conn.close()
+
+
+def test_phone_columns_come_last_in_the_csv(tmp_path: Path) -> None:
+    v1_part = CSV_COLUMNS[: CSV_COLUMNS.index("distracted_phone_seconds")]
+    assert "phone" not in " ".join(v1_part)  # existing columns keep their positions
+    assert CSV_COLUMNS[-6:] == (
+        "distracted_phone_seconds",
+        "phone_monitored_seconds",
+        "episodes_phone",
+        "phone_thresholds",
+        "phone_max_used_seconds",
+        "phone_nudges",
+    )
+
+
+# -- Paired phone credential (Phase 6C) -----------------------------------------------------
+
+RECORD = {"v": 1, "device": "d." + "A" * 22, "key": "B" * 43}
+
+
+def test_the_credential_round_trips_privately(tmp_path: Path) -> None:
+    assert storage.read_companion_credential(tmp_path) is None
+    storage.write_companion_credential(tmp_path, RECORD)
+    assert storage.read_companion_credential(tmp_path) == RECORD
+    path = tmp_path / storage.COMPANION_FILE
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert storage.companion_files(tmp_path) == [path]
+    storage.delete_companion_credential(tmp_path)
+    assert storage.companion_files(tmp_path) == []
+    storage.delete_companion_credential(tmp_path)  # nothing to delete is fine
+
+
+def test_a_planted_temporary_file_is_replaced_not_written_through(tmp_path: Path) -> None:
+    planted = tmp_path / (storage.COMPANION_FILE + ".tmp")
+    planted.write_text("someone else's", encoding="utf-8")
+    storage.write_companion_credential(tmp_path, RECORD)
+    assert not planted.exists()
+    assert storage.read_companion_credential(tmp_path) == RECORD
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_a_linked_credential_file_is_refused(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text('{"v": 1}', encoding="utf-8")
+    (tmp_path / storage.COMPANION_FILE).symlink_to(elsewhere)
+    with pytest.raises(StorageError):
+        storage.read_companion_credential(tmp_path)
+
+
+@pytest.mark.parametrize("content", [b"x" * 5000, b"\xff\xfe", b"[1, 2]", b"{not json"])
+def test_a_damaged_credential_file_is_an_error(tmp_path: Path, content: bytes) -> None:
+    (tmp_path / storage.COMPANION_FILE).write_bytes(content)
+    with pytest.raises(StorageError) as raised:
+        storage.read_companion_credential(tmp_path)
+    assert str(tmp_path) not in str(raised.value)  # fixed text, never a path
+
+
+def test_deleting_analytics_keeps_the_pairing(tmp_path: Path) -> None:
+    store = AnalyticsStore(tmp_path / ANALYTICS_FILE)
+    store.save_session(record(), None)
+    storage.write_companion_credential(tmp_path, RECORD)
+    store.delete()
+    assert storage.read_companion_credential(tmp_path) == RECORD

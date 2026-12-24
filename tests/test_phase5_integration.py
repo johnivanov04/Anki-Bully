@@ -169,12 +169,12 @@ def test_a_session_is_recorded_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
     # 0-10 focus; 10-15 inactive; 15-22 focus (5 s grace while away); 22-47 away; 47-50 focus.
     assert row.seconds[Category.FOCUSED] == 20
     assert row.seconds[Category.DISTRACTED] == 30
-    assert row.distracted_by_kind == {IA: 5.0, FL: 25.0}
+    assert row.distracted_by_kind == {IA: 5.0, FL: 25.0, DistractionKind.PHONE: 0.0}
     assert sum(row.seconds.values()) == row.total_seconds
     assert row.review_attempts == 2
     assert row.incidents == 2
     # While away, inactivity is detected too (at 27 s): one incident, two episodes.
-    assert row.episodes == {IA: 2, FL: 1}
+    assert row.episodes == {IA: 2, FL: 1, DistractionKind.PHONE: 0}
     assert row.interventions == 2
     assert row.interventions_confirmed == 2
     assert row.longest_focus_seconds == 10
@@ -331,7 +331,9 @@ def test_a_settings_change_mid_review_doesnt_add_a_session_or_incident(
     anki.move_to_state("overview")
     (row,) = sessions(anki)
     assert row.incidents == 1
-    assert row.episodes == {FL: 1, IA: 1}, "re-detections aren't new episodes"
+    assert row.episodes == {FL: 1, IA: 1, DistractionKind.PHONE: 0}, (
+        "re-detections aren't new episodes"
+    )
     assert row.total_seconds == 30
     assert row.review_attempts == 1
     assert len(responses(anki)) == 1

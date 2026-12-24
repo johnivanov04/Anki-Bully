@@ -1,9 +1,11 @@
 """Unified distraction events and incident grouping.
 
-Detectors (inactivity, application focus loss, and later e.g. a paired phone)
-emit *signals*. Signals that occur during the same distraction period belong
-to one *incident*: an incident opens with the first signal and closes when
-the user resumes review activity in Anki. Every signal is still reported, so
+Detectors (inactivity, application focus loss and, with the optional phone
+companion, phone use reported by a paired Android phone) emit *signals*.
+Signals that occur during the same distraction period belong to one
+*incident*: an incident opens with the first signal and closes when the
+user resumes review activity in Anki (or, for a phone episode, when the
+phone reports it ended and nothing else is active). Every signal is still reported, so
 diagnostics keep the full picture, but only the first carries
 ``new_incident=True``. Consumers that act on distractions (future
 interventions) should react to new incidents only, so one incident is never
@@ -40,6 +42,10 @@ class DistractionKind(StrEnum):
     """No review activity for longer than the phase's threshold."""
     FOCUS_LOSS = "focus_loss"
     """Anki stopped being the active application for longer than the grace period."""
+    PHONE = "phone"
+    """A paired Android phone reported one of the apps its owner picked in the foreground
+    (Phase 6C). An episode lasts until the phone reports it ended, the screen went off,
+    or monitoring became unavailable. iPhone usage thresholds are never episodes."""
 
 
 @dataclass(frozen=True)

@@ -238,7 +238,7 @@ def test_custom_message_warnings_never_contain_message_text() -> None:
             "custom_messages": {
                 "inactivity": secret,
                 "focus_loss": [secret * 10],
-                "phone": [secret],
+                "commute": [secret],  # an unknown key ("phone" became a real one in 6C)
             }
         }
     )
@@ -250,11 +250,11 @@ def test_custom_message_warnings_never_contain_message_text() -> None:
 
 
 def test_unknown_custom_message_keys_are_reported() -> None:
-    result = parse_config({"custom_messages": {"phone": [], "inactivity": ["ok"]}})
+    result = parse_config({"custom_messages": {"watch": [], "inactivity": ["ok"]}})
     assert result.config.custom_messages.inactivity == ("ok",)
     assert result.warnings == (
-        "Ignoring 1 unknown 'custom_messages' key(s) ('phone'); "
-        "expected 'inactivity', 'focus_loss', 'any'.",
+        "Ignoring 1 unknown 'custom_messages' key(s) ('watch'); "
+        "expected 'inactivity', 'focus_loss', 'any', 'phone'.",
     )
 
 

@@ -19,6 +19,7 @@ from anki_bully.core.interventions import (
 from anki_bully.core.messages import (
     ESCALATION_LINES,
     MESSAGES,
+    PHONE_MESSAGES,
     REMINDER_MESSAGES,
     CustomMessages,
     MessagePicker,
@@ -121,7 +122,8 @@ def test_message_matches_the_active_kind(clock: FakeClock, kind: DistractionKind
     intervention = engine.evaluate(state(1, kind)).intervention
     assert intervention is not None
     assert intervention.kind is kind
-    assert intervention.text in MESSAGES[Personality.STRICT][kind]
+    library = MESSAGES[Personality.STRICT].get(kind) or PHONE_MESSAGES[Personality.STRICT]
+    assert intervention.text in library
 
 
 def test_focus_loss_is_preferred_when_both_are_active(clock: FakeClock) -> None:
@@ -132,8 +134,8 @@ def test_focus_loss_is_preferred_when_both_are_active(clock: FakeClock) -> None:
 
 
 def test_future_kinds_are_handled_generically(clock: FakeClock) -> None:
-    phone: DistractionKind = "phone"  # type: ignore[assignment]
-    assert make_engine(clock).evaluate(state(1, phone)).outcome is INTERVENE
+    watch: DistractionKind = "watch"  # type: ignore[assignment]
+    assert make_engine(clock).evaluate(state(1, watch)).outcome is INTERVENE
 
 
 # -- Cooldown and recovery ----------------------------------------------------------------
@@ -604,3 +606,52 @@ def test_speech_off_by_default() -> None:
         card_audio_playing=False,
         system_notifications_available=True,
     ).speak
+
+
+# -- iPhone usage thresholds: one-off reminders (Phase 6C) -----------------------------------
+
+DROPPED = InterventionOutcome.DROPPED
+
+
+def test_a_usage_threshold_reminds_once_in_the_users_tone(clock: FakeClock) -> None:
+    engine = make_engine(clock)
+    decision = engine.nudge(CALM, 90)
+    assert decision.outcome is INTERVENE
+    nudge = decision.intervention
+    assert nudge is not None
+    assert nudge.nudge
+    assert nudge.kind is DistractionKind.PHONE
+    assert nudge.phone_usage_seconds == 90
+    assert "1 minute 30 seconds" in nudge.text
+    assert nudge.escalation_level == 1
+    assert nudge.incident_id == 0
+    assert engine.memory.session_interventions == 0  # not an incident's intervention
+    assert engine.cooldown_remaining() == 30  # but it does start the shared cooldown
+
+
+def test_a_usage_threshold_in_the_cooldown_is_dropped_for_good(clock: FakeClock) -> None:
+    engine = make_engine(clock)
+    assert engine.evaluate(state(1, INACTIVITY)).outcome is INTERVENE
+    engine.evaluate(CALM)
+    clock.advance(10)
+    assert engine.nudge(CALM, 30).outcome is DROPPED
+    clock.advance(30)
+    assert engine.evaluate(CALM).outcome is WAIT  # nothing was queued for later
+
+
+def test_a_usage_threshold_during_an_incident_is_dropped(clock: FakeClock) -> None:
+    engine = make_engine(clock, cooldown_seconds=0)
+    assert engine.nudge(state(1, FOCUS), 30).outcome is DROPPED
+
+
+def test_a_usage_threshold_outside_a_session_or_when_disabled(clock: FakeClock) -> None:
+    assert make_engine(clock).nudge(None, 30).outcome is DROPPED
+    disabled = make_engine(clock, enabled=False)
+    assert disabled.nudge(CALM, 30).outcome is InterventionOutcome.DISABLED
+
+
+def test_a_usage_reminder_delays_the_next_desktop_message(clock: FakeClock) -> None:
+    engine = make_engine(clock)
+    assert engine.nudge(CALM, 10).outcome is INTERVENE
+    clock.advance(5)
+    assert engine.evaluate(state(1, INACTIVITY)).outcome is COOLDOWN  # one shared channel

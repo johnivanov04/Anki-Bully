@@ -95,6 +95,10 @@ class SessionRow:
     reminders: int
     interventions_confirmed: int
     end_reason: str | None = None
+    phone_monitored_seconds: float = 0.0
+    phone_thresholds: int = 0
+    phone_max_used_seconds: int = 0
+    phone_nudges: int = 0
 
 
 @dataclass(frozen=True)
@@ -121,6 +125,21 @@ class Totals:
     interventions: int = 0
     reminders: int = 0
     interventions_confirmed: int = 0
+    phone_monitored_seconds: float = 0.0
+    """Eligible time an Android phone confirmed monitoring (docs/ANALYTICS.md, Phone companion)."""
+    phone_thresholds: int = 0
+    phone_max_used_seconds: int = 0
+    """The largest single-session iPhone threshold (never summed across sessions)."""
+    phone_nudges: int = 0
+
+    @property
+    def has_phone_data(self) -> bool:
+        return bool(
+            self.phone_monitored_seconds
+            or self.phone_thresholds
+            or self.episodes.get(DistractionKind.PHONE)
+            or self.distracted_by_kind.get(DistractionKind.PHONE)
+        )
 
     def time(self, category: Category) -> float:
         return self.seconds.get(category, 0.0)
@@ -148,7 +167,8 @@ def totals(rows: Iterable[SessionRow], *, live_in_progress: bool = True) -> Tota
     """Sum session rows. ``live_in_progress=False``: no session can be running (recording
     is off), so an ``in_progress`` row is really incomplete."""
     sessions = incomplete = attempts = incidents = interventions = reminders = confirmed = 0
-    total = longest = 0.0
+    total = longest = monitored = 0.0
+    thresholds = max_used = nudges = 0
     seconds: dict[Category, float] = {}
     by_kind: dict[DistractionKind, float] = {}
     episodes: dict[DistractionKind, int] = {}
@@ -165,6 +185,10 @@ def totals(rows: Iterable[SessionRow], *, live_in_progress: bool = True) -> Tota
         interventions += row.interventions
         reminders += row.reminders
         confirmed += row.interventions_confirmed
+        monitored += row.phone_monitored_seconds
+        thresholds += row.phone_thresholds
+        max_used = max(max_used, row.phone_max_used_seconds)
+        nudges += row.phone_nudges
         _add(seconds, row.seconds)
         _add(by_kind, row.distracted_by_kind)
         for kind, count in row.episodes.items():
@@ -182,6 +206,10 @@ def totals(rows: Iterable[SessionRow], *, live_in_progress: bool = True) -> Tota
         interventions=interventions,
         reminders=reminders,
         interventions_confirmed=confirmed,
+        phone_monitored_seconds=monitored,
+        phone_thresholds=thresholds,
+        phone_max_used_seconds=max_used,
+        phone_nudges=nudges,
     )
 
 

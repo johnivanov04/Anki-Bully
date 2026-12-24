@@ -32,7 +32,8 @@ webcam, no account, no subscription.
   editing needed.
 
 What it doesn't do: it doesn't watch you, doesn't detect your phone (a phone
-companion is a future idea, not part of this add-on), and can't tell whether
+companion app is planned; the add-on's side of it is in development and off
+by default), and can't tell whether
 you were really paying attention. See [Known limitations](#known-limitations).
 
 ## Installation
@@ -124,6 +125,10 @@ Anki Bully runs entirely on your computer.
 - **Never:** camera, microphone, screen capture, keystroke logging, or
   tracking which apps or websites you use.
 - **No network** requests, no cloud services, no telemetry, no account.
+  The one exception is the optional phone companion (off by default, still
+  in development; no phone app is available yet): when you turn it on, it
+  accepts connections only from your paired phone on your local network,
+  and only while you review or pair.
 - **No flashcard content:** card and note content, deck names and card IDs
   are never stored or logged. Only review timing is used.
 - **Opt-in storage only.** By default nothing is saved except your settings

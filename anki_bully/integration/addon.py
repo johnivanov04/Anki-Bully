@@ -56,7 +56,7 @@ from ..core.interventions import InterventionEngine, InterventionMemory
 from ..core.messages import MessagePicker, Personality
 from ..core.report import LearningSummary, Period, learning_summary
 from ..core.session import Clock, EndReason, ReviewSessionTracker
-from ..core.storage import StorageError
+from ..core.storage import StorageError, profile_dir
 from ..core.voice import NATURAL_VOICE_FOLDER
 from .analytics import (
     DataStatus,
@@ -67,6 +67,7 @@ from .analytics import (
     WorkerFactory,
     local_now,
 )
+from .companion import CompanionError, CompanionService, CompanionStatus
 from .delivery import NOTICE_DURATION_MS, QtSpeaker, TrayNotifier, show_tooltip
 from .interventions import InterventionDispatcher
 from .menu import AddonMenu, MenuActions
@@ -109,6 +110,19 @@ class DataHooks:
 
 
 @dataclass(frozen=True)
+class CompanionHooks:
+    """The settings window's phone companion section (Phase 6C)."""
+
+    status: Callable[[], CompanionStatus | None]
+    """``None`` while the companion is off (or no profile is open)."""
+    begin_pairing: Callable[[], None]
+    """Raises :class:`~.companion.CompanionError` with a reason to show."""
+    cancel_pairing: Callable[[], None]
+    answer_confirmation: Callable[[bool], None]
+    unpair: Callable[[], None]
+
+
+@dataclass(frozen=True)
 class SettingsHooks:
     """What the settings window gets from this module."""
 
@@ -119,6 +133,7 @@ class SettingsHooks:
     on_closed: Callable[[], None]
     logger: logging.Logger
     data: DataHooks | None = None
+    companion: CompanionHooks | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +201,11 @@ _worker_factory: WorkerFactory = ThreadWorker
 """Tests swap in an inline worker."""
 _wall_clock: WallClock = local_now
 _disconnect_app_signal: Callable[[], None] | None = None
+_companion: CompanionService | None = None
+"""The phone companion, only while it's on, Anki Bully is enabled and a profile is open."""
+_companion_profile: str | None = None
+_companion_factory: Callable[..., CompanionService] = CompanionService
+"""Tests swap in a service with a fake link."""
 _next_session_id = 1
 """Keeps session numbers unique in the log across reconfiguration."""
 _history = TimingHistory()
@@ -247,6 +267,7 @@ def teardown(reason: EndReason = EndReason.RECONFIGURED) -> None:
     _close_settings_window()
     _close_report_window()
     _teardown_tracking(reason)
+    _stop_companion()
     _close_profile_data()
     menu, _menu = _menu, None
     if menu is not None:
@@ -340,6 +361,7 @@ def open_settings() -> None:
         on_closed=_on_settings_closed,
         logger=_context.logger,
         data=_data_hooks(),
+        companion=_companion_hooks(),
     )
     _settings_window = _window_factory(_context.mw, hooks)
     _settings_window.show()
@@ -449,6 +471,7 @@ def _install(config: AddonConfig) -> None:
     _teardown_tracking(EndReason.RECONFIGURED)
     _active_config = config
     _configure_voice(config)
+    _apply_companion(config)
     if not config.enabled:
         data = _profile_data
         if data is not None:
@@ -622,10 +645,18 @@ def apply_config(raw: dict[str, Any] | None, *, from_settings_window: bool = Fal
         _set_active_config(config)
         _controller.replace_interventions(_build_interventions(config))
         _apply_data_settings(config)
+        _apply_companion(config)
         logger.info("Configuration updated; applied without restarting the review session.")
     else:
         logger.info("Configuration updated (enabled=%s).", config.enabled)
-        _install(config)
+        companion = _companion
+        if companion is not None:
+            companion.begin_reconfigure()  # a restart mustn't end the phone's session
+        try:
+            _install(config)
+        finally:
+            if companion is not None:
+                companion.end_reconfigure()
     window = _settings_window
     if not from_settings_window and window is not None and window.is_open:
         window.config_changed_externally()
@@ -701,10 +732,14 @@ class _Router:
     def session_started(self, observation: Observation) -> None:
         if (data := _current_profile_data()) is not None:
             data.session_started(observation)
+        if _companion is not None:
+            _companion.session_started(on_break=observation.on_break)
 
     def observe(self, observation: Observation) -> None:
         if _profile_data is not None:  # every tick: no profile lookup
             _profile_data.observe(observation)
+        if _companion is not None:
+            _companion.observe(on_break=observation.on_break)
 
     def distraction(self, event: DistractionEvent) -> None:
         if _profile_data is not None:
@@ -725,12 +760,21 @@ class _Router:
     def session_ended(self, reason: EndReason) -> None:
         if _profile_data is not None:
             _profile_data.session_ended(reason)
+        if _companion is not None:
+            _companion.session_ended(reason)
+
+    def phone_usage(self, used_seconds: int) -> None:
+        if _profile_data is not None:
+            _profile_data.phone_usage(used_seconds)
 
     def profile_opened(self) -> None:
         _current_profile_data()  # opens the new profile's data and restores its timings
+        if _active_config is not None:
+            _apply_companion(_active_config)  # this profile's phone, if it has one
 
     def profile_closing(self) -> None:
         _close_report_window()  # it shows this profile's data
+        _stop_companion()  # the listener closes with the profile
         _close_profile_data()
 
     def delivery(self, report: DeliveryReport | RecapShown) -> None:
@@ -859,6 +903,115 @@ def _close_settings_window() -> None:
         window.close()
 
 
+# -- Phone companion (Phase 6C) ----------------------------------------------------------------
+
+
+def _apply_companion(config: AddonConfig) -> None:
+    """Run the companion exactly when it's on, Anki Bully is enabled and a profile is open."""
+    global _companion, _companion_profile
+    if _context is None:
+        return
+    name = _profile_name()
+    wanted = config.enabled and config.mobile_companion and name is not None
+    current = _companion
+    if (
+        current is not None
+        and wanted
+        and current.port == config.mobile_companion_port
+        and _companion_profile == name
+    ):
+        return
+    _stop_companion()
+    if not wanted:
+        return
+    context = _context
+    profile = name
+
+    def folder(create: bool) -> Path | None:
+        user_files = Path(context.mw.addonManager.addonsFolder(context.module)) / "user_files"
+        assert profile is not None
+        return profile_dir(user_files, profile, create=create)
+
+    def post_to_main(call: Callable[[], None]) -> None:
+        context.mw.taskman.run_on_main(call)
+
+    service = _companion_factory(
+        folder=folder,
+        port=config.mobile_companion_port,
+        clock=context.clock,
+        logger=context.logger,
+        post_to_main=post_to_main,
+        events=active_controller,
+    )
+    try:
+        service.start()
+    except Exception as exc:  # never let the companion stop Anki Bully from loading
+        context.logger.warning("Phone companion couldn't start (%s).", type(exc).__name__)
+        service.stop()
+        return
+    _companion, _companion_profile = service, name
+    context.logger.info("Phone companion on.")
+    controller = _controller
+    if controller is not None and controller.tracker.is_active:
+        service.session_started(on_break=controller.tracker.detection_suspended)
+
+
+def _stop_companion() -> None:
+    global _companion, _companion_profile
+    service, _companion = _companion, None
+    _companion_profile = None
+    if service is None:
+        return
+    try:
+        service.stop()
+    except Exception as exc:
+        if _context is not None:
+            _context.logger.warning("Phone companion stop failed (%s).", type(exc).__name__)
+    controller = _controller
+    if controller is not None:
+        controller.phone_episode_ended()
+        controller.set_phone_monitored(False)
+
+
+def companion() -> CompanionService | None:
+    return _companion
+
+
+def companion_status() -> CompanionStatus | None:
+    return _companion.status() if _companion is not None else None
+
+
+def begin_companion_pairing() -> None:
+    if _companion is None:
+        raise CompanionError("Turn on the phone companion and save first.")
+    _companion.begin_pairing()
+
+
+def cancel_companion_pairing() -> None:
+    if _companion is not None:
+        _companion.cancel_pairing()
+
+
+def answer_companion_confirmation(codes_match: bool) -> None:
+    if _companion is not None:
+        _companion.answer_confirmation(codes_match)
+
+
+def unpair_companion() -> None:
+    if _companion is not None:
+        _companion.unpair()
+
+
+def _companion_hooks() -> CompanionHooks:
+    return CompanionHooks(
+        status=companion_status,
+        begin_pairing=begin_companion_pairing,
+        cancel_pairing=cancel_companion_pairing,
+        answer_confirmation=answer_companion_confirmation,
+        unpair=unpair_companion,
+    )
+
+
 # -- Add-on updates and removal ----------------------------------------------------------------
 # These belong to the add-on as a whole, not to a review session, so they live here
 # (registered by setup(), removed by teardown()) rather than on the controller, and
@@ -871,6 +1024,7 @@ def _on_addon_will_install(manager: Any, module: str) -> None:
         return
     if _voice is not None:
         _voice.release_files()  # Windows can't replace a recording that's open
+    _stop_companion()  # closes the port; the new version starts it again
     data = _profile_data
     if data is not None:
         released = data.pause_for_update()
@@ -884,6 +1038,8 @@ def _on_addon_did_install(manager: Any, module: str) -> None:
         return
     if _profile_data is not None:
         _profile_data.resume_after_update()
+    if _active_config is not None:
+        _apply_companion(_active_config)
 
 
 def _on_addons_will_delete(dialog: Any, ids: list[str]) -> None:

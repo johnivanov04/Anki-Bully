@@ -16,20 +16,34 @@ from anki_bully.core.messages import (
     GENERIC_MESSAGES,
     GENERIC_REMINDERS,
     MESSAGES,
+    PHONE_MESSAGES,
+    PHONE_REMINDERS,
+    PHONE_USAGE_LINES,
     REMINDER_MESSAGES,
     CustomMessages,
     MessagePicker,
     Personality,
     ShuffleBag,
+    describe_usage,
 )
 
-KINDS = tuple(DistractionKind)
+KINDS = (DistractionKind.INACTIVITY, DistractionKind.FOCUS_LOSS)
+"""Desktop kinds, whose pools are in MESSAGES (and in the natural-voice catalog). Phone
+lines (Phase 6C) have their own pools, tested below."""
+PHONE = DistractionKind.PHONE
+UNKNOWN: DistractionKind = "watch"  # type: ignore[assignment]  # a kind without its own lines
+
+
+def usage_lines(personality: Personality) -> list[str]:
+    return [line.format(amount="10 minutes") for line in PHONE_USAGE_LINES[personality]]
 
 
 def all_lines(personality: Personality) -> list[str]:
     lines = [m for kind in KINDS for m in MESSAGES[personality][kind]]
     lines += GENERIC_MESSAGES[personality]
     lines += [m for tier in ESCALATION_LINES[personality].values() for m in tier]
+    lines += PHONE_MESSAGES[personality]
+    lines += usage_lines(personality)
     return lines
 
 
@@ -236,8 +250,7 @@ def test_no_immediate_repeats_over_many_incidents() -> None:
 
 def test_unknown_future_kind_uses_generic_messages() -> None:
     picker = MessagePicker(Personality.STRICT, rng=random.Random(0))
-    phone: DistractionKind = "phone"  # type: ignore[assignment]  # a future kind
-    message = picker.compose(phone)
+    message = picker.compose(UNKNOWN)
     assert message.text in GENERIC_MESSAGES[Personality.STRICT]
 
 
@@ -339,7 +352,11 @@ def test_custom_personality_escalates_with_friendly_lines() -> None:
 
 @pytest.mark.parametrize("personality", BUILT_IN_PERSONALITIES)
 def test_reminder_pools_are_sized_and_safe(personality: Personality) -> None:
-    pools = [*REMINDER_MESSAGES[personality].values(), GENERIC_REMINDERS[personality]]
+    pools = [
+        *REMINDER_MESSAGES[personality].values(),
+        GENERIC_REMINDERS[personality],
+        PHONE_REMINDERS[personality],
+    ]
     assert set(REMINDER_MESSAGES[personality]) == set(KINDS)
     for pool in pools:
         assert len(pool) >= 3
@@ -375,8 +392,7 @@ def test_reminders_cycle_without_immediate_repeats() -> None:
 
 def test_reminders_for_future_kinds_are_generic() -> None:
     picker = MessagePicker(Personality.RUTHLESS, rng=random.Random(0))
-    phone: DistractionKind = "phone"  # type: ignore[assignment]
-    assert picker.compose_reminder(phone).text in GENERIC_REMINDERS[Personality.RUTHLESS]
+    assert picker.compose_reminder(UNKNOWN).text in GENERIC_REMINDERS[Personality.RUTHLESS]
 
 
 def test_custom_personality_without_custom_lines_uses_friendly_reminders() -> None:
@@ -384,3 +400,130 @@ def test_custom_personality_without_custom_lines_uses_friendly_reminders() -> No
     message = picker.compose_reminder(DistractionKind.INACTIVITY)
     assert not message.custom
     assert message.text in REMINDER_MESSAGES[Personality.FRIENDLY][DistractionKind.INACTIVITY]
+
+
+# -- Phone companion lines (Phase 6C) ---------------------------------------------------------
+
+# Android reports only that one of the apps the user picked is in front: never which one.
+GUESSES_THE_APP = (
+    r"\b(instagram|tiktok|youtube|reddit|twitter|facebook|netflix|social media|browser"
+    r"|game|games|gaming|scroll\w*|text(ing)?|email|chat\w*|video|messages?)\b"
+)
+# iPhone reports only cumulative use this session: never that the phone is in use now.
+CLAIMS_CURRENT_USE = (
+    r"\b(right now|currently|put (it|the phone|your phone|the damn phone) (down|away)"
+    r"|phone down|you're on|are on|caught you|is open|still)\b"
+)
+
+
+@pytest.mark.parametrize("personality", BUILT_IN_PERSONALITIES)
+def test_phone_pools_are_sized_unique_and_new(personality: Personality) -> None:
+    assert len(set(PHONE_MESSAGES[personality])) == len(PHONE_MESSAGES[personality]) >= 15
+    assert len(set(PHONE_REMINDERS[personality])) == len(PHONE_REMINDERS[personality]) >= 6
+    assert len(set(PHONE_USAGE_LINES[personality])) == len(PHONE_USAGE_LINES[personality]) >= 5
+    desktop = {m for p in BUILT_IN_PERSONALITIES for k in KINDS for m in MESSAGES[p][k]}
+    for line in (*PHONE_MESSAGES[personality], *PHONE_REMINDERS[personality]):
+        assert line not in desktop, line
+
+
+def test_no_phone_line_is_shared_between_personalities() -> None:
+    counts = Counter(
+        m
+        for p in BUILT_IN_PERSONALITIES
+        for m in (*PHONE_MESSAGES[p], *PHONE_REMINDERS[p], *PHONE_USAGE_LINES[p])
+    )
+    assert [m for m, n in counts.items() if n > 1] == []
+
+
+@pytest.mark.parametrize("personality", BUILT_IN_PERSONALITIES)
+def test_phone_lines_follow_the_content_rules(personality: Personality) -> None:
+    lines = [
+        *PHONE_MESSAGES[personality],
+        *PHONE_REMINDERS[personality],
+        *usage_lines(personality),
+    ]
+    for line in lines:
+        assert len(line) <= 100, line
+        assert not contains(GUESSES_THE_APP, line), line
+        assert not contains(NOT_PHASE_NEUTRAL, line), line
+        for pattern in FORBIDDEN:
+            assert not contains(pattern, line), line
+        if personality is not Personality.RUTHLESS:
+            assert not contains(PROFANITY, line), line
+    for line in PHONE_MESSAGES[personality]:
+        assert not contains(REPEAT_CLAIMS, line), line
+        assert not contains(r"\bstill\b", line), line
+    for line in PHONE_REMINDERS[personality]:
+        assert contains(r"\b(still|yet|again|reminder)\b", line), line
+
+
+@pytest.mark.parametrize("personality", BUILT_IN_PERSONALITIES)
+def test_iphone_usage_lines_describe_cumulative_use_only(personality: Personality) -> None:
+    for template in PHONE_USAGE_LINES[personality]:
+        assert "{amount}" in template
+        assert contains(r"\bthis session\b", template), template
+        assert not contains(CLAIMS_CURRENT_USE, template), template
+        assert not contains(r"\bdistract\w*", template), "a threshold isn't a distraction"
+
+
+def test_ruthless_phone_lines_contain_profanity() -> None:
+    lines = [*PHONE_MESSAGES[Personality.RUTHLESS], *usage_lines(Personality.RUTHLESS)]
+    assert len([line for line in lines if contains(PROFANITY, line)]) >= 6
+
+
+@pytest.mark.parametrize(
+    ("seconds", "words"),
+    [
+        (1, "1 second"),
+        (10, "10 seconds"),
+        (60, "1 minute"),
+        (90, "1 minute 30 seconds"),
+        (180, "3 minutes"),
+        (3600, "1 hour"),
+        (5400, "1 hour 30 minutes"),
+        (7260, "2 hours 1 minute"),
+    ],
+)
+def test_usage_amounts_read_naturally(seconds: int, words: str) -> None:
+    assert describe_usage(seconds) == words
+
+
+@pytest.mark.parametrize("personality", BUILT_IN_PERSONALITIES)
+def test_phone_episodes_use_the_phone_pools(personality: Personality) -> None:
+    picker = MessagePicker(personality, rng=random.Random(5))
+    picked = {picker.compose(PHONE).text for _ in PHONE_MESSAGES[personality]}
+    assert picked == set(PHONE_MESSAGES[personality])
+    reminders = {picker.compose_reminder(PHONE).text for _ in PHONE_REMINDERS[personality]}
+    assert reminders == set(PHONE_REMINDERS[personality])
+
+
+@pytest.mark.parametrize("personality", BUILT_IN_PERSONALITIES)
+def test_usage_messages_name_the_amount_and_speak_in_the_personality(
+    personality: Personality,
+) -> None:
+    picker = MessagePicker(personality, rng=random.Random(2))
+    message = picker.compose_usage(120)
+    assert "2 minutes" in message.text
+    assert not message.custom
+    assert message.parts == ((message.text, personality),)
+    expected = {t.format(amount="2 minutes") for t in PHONE_USAGE_LINES[personality]}
+    assert message.text in expected
+
+
+def test_custom_phone_messages_join_phone_episodes_and_usage_nudges() -> None:
+    custom = CustomMessages(phone=("Mine: phone.",), any_kind=("Mine: any.",))
+    picker = MessagePicker(Personality.CUSTOM, custom, random.Random(0))
+    assert {picker.compose(PHONE).text for _ in range(4)} == {"Mine: phone.", "Mine: any."}
+    usage = {picker.compose_usage(30).text for _ in range(4)}
+    assert usage == {"Mine: phone.", "Mine: any."}, "used verbatim, never formatted"
+    assert all(picker.compose_usage(30).custom for _ in range(3))
+    friendly = MessagePicker(Personality.FRIENDLY, custom, random.Random(0))
+    texts = {friendly.compose_usage(30).text for _ in range(20)}
+    assert "Mine: phone." in texts
+    assert any("30 seconds" in text for text in texts)
+    assert "Mine: phone." not in {friendly.compose(KINDS[0]).text for _ in range(40)}
+
+
+def test_custom_usage_text_with_braces_is_not_formatted() -> None:
+    picker = MessagePicker(Personality.CUSTOM, CustomMessages(phone=("{amount} {0}",)))
+    assert picker.compose_usage(30).text == "{amount} {0}"

@@ -67,6 +67,7 @@ from ..core.report import (
     LearningSummary,
     Period,
     Report,
+    Totals,
     TrendBucket,
     format_change,
     format_duration,
@@ -107,7 +108,10 @@ TAB_TEXT = {
 KIND_LABELS = {
     DistractionKind.FOCUS_LOSS: "Switched away from Anki",
     DistractionKind.INACTIVITY: "No review activity (inactivity)",
+    DistractionKind.PHONE: "Picked phone apps (Android companion)",
 }
+OPTIONAL_KINDS = {DistractionKind.PHONE}
+"""Rows shown only for periods with that kind's data (most people have no phone paired)."""
 PHASE_LABELS = {ReviewPhase.QUESTION: "Questions", ReviewPhase.ANSWER: "Answers"}
 TILE_MIN_WIDTH = 150
 VALUE_SCALE = 1.55
@@ -518,6 +522,7 @@ class ReportWindow:
 
         kinds = section(metrics, "Distractions by type", self._heading_font)
         self._kind_rows: dict[DistractionKind, tuple[QLabel, QProgressBar]] = {}
+        self._optional_rows: dict[DistractionKind, tuple[QWidget, QProgressBar]] = {}
         # Nested, like the grid it replaces: on macOS a progress bar's layout margin
         # would otherwise shorten the gap to the note below.
         rows = QVBoxLayout()
@@ -532,17 +537,23 @@ class ReportWindow:
             bar.setMaximumHeight(10)
             value = self._note("")  # wraps too, so it never sets the window's width
             # The value at the right of its name while both fit, else below it.
-            rows.addWidget(
-                Reflow([name, value], stretch=(1, 0), spacing=SPACING * 2, fit="minimum")
-            )
+            row = Reflow([name, value], stretch=(1, 0), spacing=SPACING * 2, fit="minimum")
+            rows.addWidget(row)
             rows.addWidget(bar)
             self._kind_rows[kind] = (value, bar)
+            if kind in OPTIONAL_KINDS:
+                self._optional_rows[kind] = (row, bar)
         kinds.addLayout(rows)
         self._kind_note = self._note(
-            "Episodes are counted per detector, so one incident can include both. Time is "
-            "counted once: while both apply, it goes to switching away."
+            "Episodes are counted per detector, so one incident can include several. Time "
+            "is counted once: while more than one applies, it goes to the phone, then to "
+            "switching away."
         )
         kinds.addWidget(self._kind_note)
+        # Phone companion (Phase 6C): only shown for periods that have phone data.
+        self._phone = self._note("")
+        self._phone.setAccessibleName("Phone companion")
+        kinds.addWidget(self._phone)
 
         responses = section(metrics, "After a message", self._heading_font)
         self._resume = QLabel()
@@ -674,11 +685,17 @@ class ReportWindow:
             self._trend_note.setText("One bar per week." if weekly else "One bar per day.")
         totals = report.totals
         distracted = totals.time(Category.DISTRACTED)
+        for kind, (row, optional_bar) in self._optional_rows.items():
+            shown = bool(totals.episodes.get(kind) or totals.distracted_by_kind.get(kind))
+            row.setVisible(shown)
+            optional_bar.setVisible(shown)
         for kind, (amount, bar) in self._kind_rows.items():
             seconds = totals.distracted_by_kind.get(kind, 0.0)
             episodes = totals.episodes.get(kind, 0)
             amount.setText(f"{_plural(episodes, 'episode')} · {format_duration(seconds)}")
             bar.setValue(round(100 * seconds / distracted) if distracted > 0 else 0)
+        self._phone.setText(describe_phone(totals))
+        self._phone.setVisible(bool(self._phone.text()))
         summary = report.responses
         if summary.resume_median is not None:
             self._resume.setText(
@@ -878,6 +895,32 @@ def tile_values(report: Report) -> list[TileValue]:
             "Messages a notice, notification or voice confirmed. Previews never count.",
         ),
     ]
+
+
+def describe_phone(totals: Totals) -> str:
+    """The phone companion's numbers, kept apart from the desktop's (empty without them).
+
+    Android time is a detected duration; iPhone reports are only counts of usage
+    totals reached (iOS can't say when phone use stopped), never a duration.
+    """
+    if not totals.has_phone_data:
+        return ""
+    parts = []
+    episodes = totals.episodes.get(DistractionKind.PHONE, 0)
+    if totals.phone_monitored_seconds or episodes:
+        phone_time = totals.distracted_by_kind.get(DistractionKind.PHONE, 0.0)
+        parts.append(
+            f"Android phone watched {format_duration(totals.phone_monitored_seconds)} of "
+            f"your review time and detected {_plural(episodes, 'episode')} "
+            f"({format_duration(phone_time)})."
+        )
+    if totals.phone_thresholds:
+        parts.append(
+            f"iPhone: picked apps reached a usage total {_plural(totals.phone_thresholds, 'time')} "
+            f"(highest {format_duration(totals.phone_max_used_seconds)} in a session); "
+            f"{_plural(totals.phone_nudges, 'reminder')} shown."
+        )
+    return "Phone companion: " + " ".join(parts)
 
 
 def _describe_span(report: Report) -> str:

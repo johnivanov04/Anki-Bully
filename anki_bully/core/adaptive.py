@@ -73,6 +73,8 @@ class AdaptiveSettings:
 class ThresholdSource(StrEnum):
     FIXED = "fixed"
     ADAPTIVE = "adaptive"
+    COMPANION = "companion"
+    """Decided by the paired phone (its grace period); the desktop only relays it."""
 
 
 @dataclass(frozen=True)

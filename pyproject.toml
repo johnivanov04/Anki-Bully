@@ -39,7 +39,7 @@ filterwarnings = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = [".venv"]
+extend-exclude = [".venv", "anki_bully/vendor/qrcodegen.py"]  # vendored, unmodified
 
 [tool.ruff.lint]
 select = [
@@ -58,6 +58,11 @@ select = [
 python_version = "3.12"
 strict = true
 files = ["anki_bully", "tests"]
+
+[[tool.mypy.overrides]]
+# Vendored third-party code, kept byte-identical to upstream (anki_bully/vendor/__init__.py).
+module = ["anki_bully.vendor.qrcodegen"]
+ignore_errors = true
 
 [[tool.mypy.overrides]]
 # aqt/anki are only imported under TYPE_CHECKING and may not be installed.

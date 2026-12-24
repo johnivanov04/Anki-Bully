@@ -18,8 +18,11 @@
     "custom_messages": {
         "inactivity": [],
         "focus_loss": [],
-        "any": []
+        "any": [],
+        "phone": []
     },
     "analytics_enabled": false,
-    "persist_adaptive_history": false
+    "persist_adaptive_history": false,
+    "mobile_companion": false,
+    "mobile_companion_port": 47800
 }

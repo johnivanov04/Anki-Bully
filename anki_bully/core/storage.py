@@ -8,6 +8,7 @@ updates, never syncs, and removes with the add-on:
       profile-key.salt                    random, created on first use
       profiles/<key>/analytics.sqlite3     focus analytics (opt-in)
       profiles/<key>/timings.sqlite3       learned timings (opt-in)
+      profiles/<key>/companion.json        paired phone's key (phone companion, opt-in)
 
 ``<key>`` is a salted hash of the Anki profile name, so profiles stay
 separate without the folder name revealing the profile name. The salt is
@@ -23,6 +24,12 @@ transactions. Opening handles the failure modes explicitly:
   return nothing and writes are refused;
 - locked → retried for up to :data:`BUSY_TIMEOUT_MS`, then the write fails;
 - read-only or otherwise unwritable → writes fail.
+
+The paired phone's credential (a random identifier and a 32-byte key, see
+:mod:`.companion_pairing`) is a small JSON file, written atomically and
+readable only by the user's own account on macOS and Linux (mode 0600); on
+Windows it inherits the per-user ACL of Anki's data folder. It's never put
+in the config, the analytics database or a log.
 
 It also reads (never writes) the natural-voice recordings that come with
 the add-on, under ``voices/`` in the add-on folder: :func:`read_voice_index`
@@ -40,6 +47,7 @@ import contextlib
 import csv
 import hashlib
 import io
+import json
 import math
 import os
 import secrets
@@ -66,8 +74,11 @@ BUSY_TIMEOUT_MS = 2000
 MAX_TIMING_SECONDS = 3600.0
 """Matches ``AdaptiveSettings.max_observation_seconds``; longer stored values are invalid."""
 
-ANALYTICS_SCHEMA_VERSION = 1
+ANALYTICS_SCHEMA_VERSION = 2
+"""1: Phase 5. 2: Phase 6C phone companion columns (added with defaults; nothing else changes)."""
 TIMINGS_SCHEMA_VERSION = 1
+COMPANION_FILE = "companion.json"
+MAX_COMPANION_FILE_BYTES = 1024
 
 T = TypeVar("T")
 
@@ -180,6 +191,8 @@ class _Database:
     schema_version = 0
     migrations: Mapping[int, Migration] = {}
     """``from_version → upgrade``; applied in order up to :attr:`schema_version`."""
+    readable_versions: frozenset[int] = frozenset()
+    """Older schemas reads may use as they are (read-only access never migrates)."""
     quarantine_corrupt = True
 
     def __init__(self, path: Path) -> None:
@@ -278,6 +291,8 @@ class _Database:
                 raise _NewerVersionError
             if version < self.schema_version:
                 if not writable:
+                    if version in self.readable_versions:
+                        return conn  # read as it is; the first write migrates it
                     conn.close()
                     return None  # empty or older: created or migrated by the first write
                 with _transaction(conn):
@@ -360,8 +375,11 @@ def _finite(value: Any, *, allow_none: bool = False) -> float | None:
 KIND_COLUMNS: Mapping[DistractionKind, str] = {
     DistractionKind.INACTIVITY: "inactivity",
     DistractionKind.FOCUS_LOSS: "focus_loss",
+    DistractionKind.PHONE: "phone",
 }
 """Per-detector columns. A new ``DistractionKind`` needs a column (and a migration)."""
+_V1_KINDS = (DistractionKind.INACTIVITY, DistractionKind.FOCUS_LOSS)
+"""Kinds with schema-1 columns; their CSV columns keep their original positions."""
 CATEGORY_COLUMNS: Mapping[Category, str] = {
     Category.FOCUSED: "focused_seconds",
     Category.DISTRACTED: "distracted_seconds",
@@ -370,20 +388,24 @@ CATEGORY_COLUMNS: Mapping[Category, str] = {
     Category.UNOBSERVABLE: "unobservable_seconds",
 }
 
-_SESSION_NUMBERS = (
+_V1_NUMBERS = (
     "total_seconds",
     *CATEGORY_COLUMNS.values(),
-    *(f"distracted_{c}_seconds" for c in KIND_COLUMNS.values()),
+    *(f"distracted_{KIND_COLUMNS[k]}_seconds" for k in _V1_KINDS),
     "longest_focus_seconds",
 )
-_SESSION_COUNTS = (
+_V1_COUNTS = (
     "review_attempts",
     "incidents",
-    *(f"episodes_{c}" for c in KIND_COLUMNS.values()),
+    *(f"episodes_{KIND_COLUMNS[k]}" for k in _V1_KINDS),
     "interventions",
     "reminders",
     "interventions_confirmed",
 )
+_PHONE_NUMBERS = ("distracted_phone_seconds", "phone_monitored_seconds")
+_PHONE_COUNTS = ("episodes_phone", "phone_thresholds", "phone_max_used_seconds", "phone_nudges")
+_SESSION_NUMBERS = (*_V1_NUMBERS, *_PHONE_NUMBERS)
+_SESSION_COUNTS = (*_V1_COUNTS, *_PHONE_COUNTS)
 SESSION_COLUMNS = ("local_date", "status", "end_reason", *_SESSION_NUMBERS, *_SESSION_COUNTS)
 
 _ANALYTICS_SCHEMA = f"""
@@ -413,8 +435,8 @@ CSV_COLUMNS = (
     "end_reason",
     "total_seconds",
     "eligible_seconds",
-    *_SESSION_NUMBERS[1:],
-    *_SESSION_COUNTS,
+    *_V1_NUMBERS[1:],
+    *_V1_COUNTS,
     "responses_resumed",
     "responses_superseded",
     "responses_break",
@@ -422,7 +444,18 @@ CSV_COLUMNS = (
     "resume_seconds_median",
     "responses_returned",
     "return_seconds_median",
+    # Phase 6C, appended so the earlier columns keep their positions.
+    *_PHONE_NUMBERS,
+    *_PHONE_COUNTS,
 )
+
+
+def _add_phone_columns(conn: sqlite3.Connection) -> None:
+    """Schema 1 → 2: the phone companion's columns, zero for every existing session."""
+    for column in _PHONE_NUMBERS:
+        conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} REAL NOT NULL DEFAULT 0")
+    for column in _PHONE_COUNTS:
+        conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
 
 
 def _session_values(record: SessionRecord) -> dict[str, object]:
@@ -437,6 +470,10 @@ def _session_values(record: SessionRecord) -> dict[str, object]:
         "interventions": record.interventions,
         "reminders": record.reminders,
         "interventions_confirmed": record.interventions_confirmed,
+        "phone_monitored_seconds": record.phone_monitored_seconds,
+        "phone_thresholds": record.phone_thresholds,
+        "phone_max_used_seconds": record.phone_max_used_seconds,
+        "phone_nudges": record.phone_nudges,
     }
     for category, column in CATEGORY_COLUMNS.items():
         values[column] = record.time(category)
@@ -448,7 +485,8 @@ def _session_values(record: SessionRecord) -> dict[str, object]:
 
 class AnalyticsStore(_Database):
     schema_version = ANALYTICS_SCHEMA_VERSION
-    migrations: Mapping[int, Migration] = {}
+    migrations: Mapping[int, Migration] = {1: _add_phone_columns}
+    readable_versions = frozenset({1})
 
     def __init__(self, path: Path) -> None:
         super().__init__(path)
@@ -540,9 +578,11 @@ class AnalyticsStore(_Database):
     def _sessions_with_ids(self, span: DateRange) -> list[tuple[int, SessionRow]]:
         def read(conn: sqlite3.Connection) -> list[tuple[int, SessionRow]]:
             where, params = _date_filter("local_date", span)
+            present = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+            # An older schema, read before its first write migrates it: absent columns are 0.
+            selected = ", ".join(c if c in present else f"0 AS {c}" for c in SESSION_COLUMNS)
             cursor = conn.execute(
-                f"SELECT id, {', '.join(SESSION_COLUMNS)} FROM sessions {where} ORDER BY id",
-                params,
+                f"SELECT id, {selected} FROM sessions {where} ORDER BY id", params
             )
             rows = []
             skipped = 0
@@ -680,6 +720,10 @@ def _session_row(values: dict[str, Any]) -> SessionRow:
         interventions=counts["interventions"],
         reminders=counts["reminders"],
         interventions_confirmed=counts["interventions_confirmed"],
+        phone_monitored_seconds=numbers["phone_monitored_seconds"] or 0.0,
+        phone_thresholds=counts["phone_thresholds"],
+        phone_max_used_seconds=counts["phone_max_used_seconds"],
+        phone_nudges=counts["phone_nudges"],
     )
 
 
@@ -696,11 +740,11 @@ def _csv_row(row: SessionRow, responses: Sequence[tuple[Any, ...]]) -> list[obje
         _round(row.total_seconds),
         _round(row.seconds[Category.FOCUSED] + row.seconds[Category.DISTRACTED]),
         *(_round(row.seconds[c]) for c in CATEGORY_COLUMNS),
-        *(_round(row.distracted_by_kind[k]) for k in KIND_COLUMNS),
+        *(_round(row.distracted_by_kind[k]) for k in _V1_KINDS),
         _round(row.longest_focus_seconds),
         row.review_attempts,
         row.incidents,
-        *(row.episodes[k] for k in KIND_COLUMNS),
+        *(row.episodes[k] for k in _V1_KINDS),
         row.interventions,
         row.reminders,
         row.interventions_confirmed,
@@ -711,6 +755,12 @@ def _csv_row(row: SessionRow, responses: Sequence[tuple[Any, ...]]) -> list[obje
         _round(_plain_median(resumes)),
         len(returns),
         _round(_plain_median(returns)),
+        _round(row.distracted_by_kind[DistractionKind.PHONE]),
+        _round(row.phone_monitored_seconds),
+        row.episodes[DistractionKind.PHONE],
+        row.phone_thresholds,
+        row.phone_max_used_seconds,
+        row.phone_nudges,
     ]
     return values
 
@@ -806,6 +856,90 @@ class TimingStore(_Database):
             return True
 
         return self._run(write, create=True, default=False)
+
+
+# -- Paired phone credential (phone companion, Phase 6C) ----------------------------------------
+
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+"""Refuse to open through a symlink where the platform supports it (not Windows)."""
+_O_BINARY = getattr(os, "O_BINARY", 0)
+
+
+def read_companion_credential(folder: Path) -> dict[str, Any] | None:
+    """The stored credential record, or ``None`` if none is stored.
+
+    Never follows a symlink and refuses anything but a small regular file, so
+    another file can't be passed off as the key. Validation of the record
+    itself is :meth:`~.companion_pairing.DeviceCredential.from_record`'s.
+    """
+    path = folder / COMPANION_FILE
+    try:
+        if path.is_symlink():
+            raise StorageError("the phone pairing file is a link")
+        fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_BINARY)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise StorageError(f"can't read the phone pairing ({type(exc).__name__})") from None
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            data = handle.read(MAX_COMPANION_FILE_BYTES + 1)
+    except OSError as exc:
+        raise StorageError(f"can't read the phone pairing ({type(exc).__name__})") from None
+    if len(data) > MAX_COMPANION_FILE_BYTES:
+        raise StorageError("the phone pairing file is too large")
+    try:
+        record = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise StorageError("the phone pairing file is unreadable") from None
+    if not isinstance(record, dict):
+        raise StorageError("the phone pairing file is unreadable")
+    return record
+
+
+def write_companion_credential(folder: Path, record: Mapping[str, Any]) -> None:
+    """Replace the stored credential atomically, readable only by the user (mode 0600).
+
+    Written to a fresh temporary file (created exclusively, so never through
+    a planted file or link), flushed to disk, then renamed over the old one.
+    """
+    data = json.dumps(dict(record), separators=(",", ":")).encode()
+    if len(data) > MAX_COMPANION_FILE_BYTES:
+        raise StorageError("the phone pairing record is too large")
+    target = folder / COMPANION_FILE
+    temporary = folder / (COMPANION_FILE + ".tmp")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            temporary.unlink()
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_BINARY
+        fd = os.open(temporary, flags, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
+        raise StorageError(f"can't save the phone pairing ({type(exc).__name__})") from None
+
+
+def delete_companion_credential(folder: Path) -> None:
+    """Delete the stored credential (and a temporary file a crash may have left)."""
+    for path in (folder / COMPANION_FILE, folder / (COMPANION_FILE + ".tmp")):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise StorageError(f"can't delete the phone pairing ({type(exc).__name__})") from None
+
+
+def companion_files(folder: Path) -> list[Path]:
+    """The credential files that exist (for tests and the data-location display)."""
+    names = (COMPANION_FILE, COMPANION_FILE + ".tmp")
+    return [folder / name for name in names if (folder / name).exists()]
 
 
 # -- Bundled natural-voice recordings (read-only) -----------------------------------------------

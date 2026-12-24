@@ -360,6 +360,10 @@ class ProfileData:
         if self._recorder is not None:
             self._recorder.delivery(self._clock(), report)
 
+    def phone_usage(self, used_seconds: int) -> None:
+        if self._recorder is not None:
+            self._recorder.phone_usage(used_seconds)
+
     def recap_shown(self, report: RecapShown) -> None:
         if self._recorder is not None:
             self._recorder.recap_shown(report)

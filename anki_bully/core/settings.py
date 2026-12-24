@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from .config import (
+    COMPANION_PORT_RANGE,
     KNOWN_KEYS,
     NUMBER_RANGES,
     AddonConfig,
@@ -78,6 +79,7 @@ CUSTOM_CATEGORY_LABELS: Mapping[str, str] = {
     "any": "Any distraction",
     "inactivity": "Inactivity",
     "focus_loss": "Switching away (focus loss)",
+    "phone": "Phone companion",
 }
 """``custom_messages`` keys in display order, with their labels."""
 
@@ -127,7 +129,16 @@ PRIVACY_POINTS: Sequence[tuple[str, str]] = (
         "No network",
         "No network requests and no cloud services. Speech uses your computer's "
         "built-in voices, or recordings that come with the add-on and play locally; "
-        "nothing is generated or downloaded. (Anki's own sync is separate.)",
+        "nothing is generated or downloaded. Only if you turn on the phone companion does "
+        "it accept connections: from your own paired phone, on your local network, while "
+        "you review or pair. (Anki's own sync is separate.)",
+    ),
+    (
+        "Phone companion (off by default)",
+        "A paired phone sends only whether one of the apps you picked is open, or how much "
+        "they were used this session (iPhone), and whether it can tell: never app names, "
+        "websites or notifications. Nothing about your cards goes to the phone. Pairing "
+        "keeps one random key for this profile on this computer; Unpair deletes it.",
     ),
     (
         "In memory by default",
@@ -196,6 +207,14 @@ class SettingsSession:
                 ):
                     raise ValueError(f"{name} must be from {low:g} to {high:g}")
                 changes[name] = float(value)
+            elif name == "mobile_companion_port":
+                low, high = COMPANION_PORT_RANGE
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or not low <= value <= high
+                ):
+                    raise ValueError(f"{name} must be a whole number from {low} to {high}")
             elif name == "personality":
                 changes[name] = Personality(value)
             elif name == "voice_type":

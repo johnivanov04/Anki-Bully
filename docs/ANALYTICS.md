@@ -221,6 +221,62 @@ have at least 15 minutes of eligible study time.
 7- and 30-day periods. For All time, per week (weeks start on Monday) once
 the data spans more than 45 days. Days without sessions show as empty.
 
+## Phone companion (Phase 6C)
+
+The optional phone companion (off by default, see [MOBILE.md](MOBILE.md))
+adds a third detector on Android and a separate kind of report on iPhone.
+None of it changes the definitions above for sessions without a phone, and
+sessions saved before Phase 6C read as having no phone data. The phone
+numbers are stored in their own columns and shown in their own line of the
+report.
+
+**Android: picked phone apps.** The phone reports when one of the apps you
+picked on it has been in front for longer than its grace period, and when
+that ends. This is a **detector episode** like the other two:
+
+- It's counted once, when the desktop receives it, and it opens or joins an
+  incident like any other episode. Phone use plus inactivity is one incident
+  with two episodes, so it can't cause a second message.
+- Its time is *detected distraction* time, and it starts when the desktop
+  receives the report, which is after the phone's grace period (the same
+  "starts at detection" rule as above).
+- **Precedence:** while several detectors are active, time goes to the phone
+  first, then to switching away, then to inactivity. The phone is the most
+  specific signal, and the parts still add up exactly.
+- The episode ends when the phone reports the app left, the phone turns its
+  screen off (dormant), the phone becomes unavailable (lost connection,
+  expired lease, revoked permission), a break starts or the session ends.
+  An unavailable phone **ends** the episode; it is never counted as
+  continuing, and never as focus either: it just stops contributing.
+
+| Metric | Definition |
+|---|---|
+| **Android-monitored study duration** | Eligible time (estimated focus + detected distraction) during which a paired Android phone confirmed it could observe phone use: connected, during a study session, and either monitoring or reporting its screen off. A subset of eligible time; it says how much of the session the phone could have seen, nothing more. Time when the phone was unavailable isn't monitored time. |
+| **Android phone distraction duration** | Detected distraction time attributed to the phone (the precedence above). Part of *detected distraction*, never extra. |
+| **Android phone distraction episodes** | Phone episodes detected. Counted with the other episodes per type. |
+
+**iPhone: usage totals.** iOS only reports that the apps you picked have
+been used for a **cumulative** total (10, 30, 60, 120 or 180 seconds by
+default) since monitoring started. It can't report when use started or
+stopped, or whether the phone is being used right now. So an iPhone report
+is a **point event**, not an episode:
+
+- It opens no incident, has no duration and never changes the five time
+  categories, the focus rate, streaks or responses.
+- It may produce one reminder ("nudge") if no incident is open and the
+  cooldown has passed. Otherwise it's dropped, never queued for later.
+- A total is counted once per session (repeats are ignored), and only if it
+  arrives during the session that started it, outside a break.
+
+| Metric | Definition |
+|---|---|
+| **iPhone usage totals reached** | Distinct totals reported during the session. A count of reports, not a measure of phone time. |
+| **Highest iPhone usage total** | The largest total reported in the session (for a period: the largest of any session). It's cumulative use since monitoring started, possibly including time on breaks, and says nothing about when it happened. |
+| **iPhone reminders** | Reminders attempted for usage totals. Counted apart from *intervention count* and from responses, which stay desktop and Android only. |
+
+Nothing identifies an app: the phone sends no app names or identifiers, and
+the record holds only the numbers above.
+
 ## Storage
 
 The records above are what is stored: one row per session, plus one row per

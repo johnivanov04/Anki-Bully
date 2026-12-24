@@ -67,6 +67,9 @@ STAGES = (
 
 def build_packages(base: Path, old_ref: str) -> tuple[Path, Path]:
     sys.path.insert(0, str(REPO))
+    from unittest import mock
+
+    from tools import package_addon
     from tools.package_addon import build, check_archive
 
     packages = base.parent / f"{base.name}-packages"
@@ -83,9 +86,13 @@ def build_packages(base: Path, old_ref: str) -> tuple[Path, Path]:
         tar.extractall(old_tree, filter="data")
     old = packages / "anki_bully-old.ankiaddon"
     new = packages / "anki_bully-new.ankiaddon"
-    build(old, old_tree / "anki_bully", old_tree / "pyproject.toml")
+    # The old version predates vendored code (Phase 6C), so only it is built and checked
+    # without the vendored-file requirement; the new package is checked in full.
+    with mock.patch.object(package_addon, "VENDORED", {}):
+        build(old, old_tree / "anki_bully", old_tree / "pyproject.toml")
+        old_version = check_archive(old)
     build(new)
-    print(f"[install] old package: version {check_archive(old)} from {old_ref}", flush=True)
+    print(f"[install] old package: version {old_version} from {old_ref}", flush=True)
     print(f"[install] new package: version {check_archive(new)} (working tree)", flush=True)
     return old, new
 
