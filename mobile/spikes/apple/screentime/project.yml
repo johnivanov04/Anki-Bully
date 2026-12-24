@@ -1,0 +1,59 @@
+# Phase 6B Screen Time spike (development only). Generate outside the repository:
+#   SPIKE_TEAM_ID=ABCDE12345 xcodegen generate --spec project.yml --project <scratch dir>
+# Automatic signing registers the two bundle ids and the app group in that team
+# (Family Controls *development* capability); nothing is uploaded or distributed.
+name: ScreenTimeSpike
+options:
+  bundleIdPrefix: dev.ankibully.spike
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: ${SPIKE_TEAM_ID}
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+targets:
+  ScreenTimeSpike:
+    type: application
+    platform: iOS
+    sources: [App, Shared, ../Shared/CompanionLink.swift]
+    info:
+      path: ${SPIKE_OUT}/App-Info.plist
+      properties:
+        CFBundleDisplayName: AB Screen Time Spike
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [ankibully]
+        NSLocalNetworkUsageDescription: Development spike - checks whether the Screen Time extension can reach the Anki Bully test server.
+        KeychainGroup: $(AppIdentifierPrefix)dev.ankibully.spike.shared
+    entitlements:
+      path: ${SPIKE_OUT}/App.entitlements
+      properties:
+        com.apple.developer.family-controls: true
+        com.apple.security.application-groups: [group.dev.ankibully.spike]
+        keychain-access-groups: ["$(AppIdentifierPrefix)dev.ankibully.spike.shared"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ankibully.spike.screentime
+    dependencies:
+      - target: StudyMonitor
+  StudyMonitor:
+    type: app-extension
+    platform: iOS
+    sources: [Monitor, Shared, ../Shared/CompanionLink.swift]
+    info:
+      path: ${SPIKE_OUT}/Monitor-Info.plist
+      properties:
+        KeychainGroup: $(AppIdentifierPrefix)dev.ankibully.spike.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).StudyMonitor
+    entitlements:
+      path: ${SPIKE_OUT}/Monitor.entitlements
+      properties:
+        com.apple.developer.family-controls: true
+        com.apple.security.application-groups: [group.dev.ankibully.spike]
+        keychain-access-groups: ["$(AppIdentifierPrefix)dev.ankibully.spike.shared"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ankibully.spike.screentime.monitor

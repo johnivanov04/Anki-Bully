@@ -9,7 +9,7 @@ Standard library only. It needs **Python 3.13+**, for the `ssl` module's
 PSK callbacks; Anki 25.07+ bundles 3.13.
 
 ```bash
-# tests (111): protocol, pairing, hub (fake clock), TLS, end to end over loopback
+# tests (120): protocol, pairing, hub (fake clock), TLS, end to end over loopback
 uv run -p 3.13 --no-project --with pytest pytest mobile/prototype
 
 # the same inside Anki's own environment, where aqt's truststore patching applies

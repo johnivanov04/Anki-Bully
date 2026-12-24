@@ -1,0 +1,8 @@
+# Build outputs of the Phase 6B device spikes (generated; never committed).
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/build/
+*.xcodeproj/
+*.ipa
+*.apk
