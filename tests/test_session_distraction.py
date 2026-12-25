@@ -645,6 +645,20 @@ def test_ending_the_phone_episode_keeps_a_desktop_episode_open(env: Env) -> None
     assert state.active == (DistractionKind.FOCUS_LOSS,)
 
 
+def test_returning_to_anki_doesnt_end_a_phone_episode(env: Env) -> None:
+    env.new_card()
+    env.tracker.record_distraction(PHONE, 0.0, 0.0)
+    env.tracker.app_deactivated()
+    env.wait(6)  # focus loss joins the phone's incident
+    env.tracker.app_activated()
+    state = env.tracker.distraction_state()
+    assert state is not None
+    assert state.incident_id == 1  # the phone still reports a picked app
+    assert state.active == (PHONE,)
+    assert env.tracker.end_distraction(PHONE)  # only the phone ends it
+    assert env.tracker.distraction_state() == DistractionState(1, None, ())
+
+
 def test_ending_an_episode_that_isnt_active_does_nothing(env: Env) -> None:
     assert not env.tracker.end_distraction(PHONE)  # no session
     env.new_card()

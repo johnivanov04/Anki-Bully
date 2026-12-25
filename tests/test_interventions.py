@@ -495,6 +495,47 @@ def test_reconfiguration_does_not_repeat_an_intervention(clock: FakeClock) -> No
     assert new.evaluate(state(1, FOCUS, session=2)).outcome is COOLDOWN
 
 
+def test_a_phone_episode_handed_across_a_restart_continues_its_incident(clock: FakeClock) -> None:
+    memory = InterventionMemory()
+    old = make_engine(clock, escalation=True, memory=memory)
+    assert old.evaluate(state(1, DistractionKind.PHONE)).outcome is INTERVENE
+    clock.advance(10)
+    old.end_session(carry_over=True)  # a detection setting saved mid-episode
+    new = make_engine(clock, escalation=True, memory=memory)
+    handed = state(1, DistractionKind.PHONE, session=2)
+    new.continue_incident(handed)
+    assert run(new, clock, handed, 120) == [], "no second message for the same episode"
+    assert memory.session_incidents == 1, "the same incident: no extra escalation step"
+
+
+def test_a_handed_over_phone_episode_keeps_its_reminder_schedule(clock: FakeClock) -> None:
+    memory = InterventionMemory()
+    old = make_engine(clock, memory=memory, persistent_reminders=True, reminder_interval_seconds=60)
+    old.evaluate(state(1, DistractionKind.PHONE))  # first message at t = 0
+    clock.advance(10)
+    old.end_session(carry_over=True)
+    new = make_engine(clock, memory=memory, persistent_reminders=True, reminder_interval_seconds=60)
+    handed = state(1, DistractionKind.PHONE, session=2)
+    new.continue_incident(handed)
+    assert run(new, clock, handed, 49) == []  # t = 11 … 59
+    (due,) = run(new, clock, handed, 1)  # t = 60
+    assert due.intervention is not None
+    assert due.intervention.reminder == 1
+
+
+def test_a_handed_over_episode_without_its_message_yet_still_gets_one(clock: FakeClock) -> None:
+    memory = InterventionMemory()
+    old = make_engine(clock, memory=memory)
+    old.evaluate(state(1, FOCUS))
+    assert old.evaluate(state(2, DistractionKind.PHONE)).outcome is COOLDOWN
+    old.end_session(carry_over=True)
+    new = make_engine(clock, memory=memory)
+    handed = state(1, DistractionKind.PHONE, session=2)
+    new.continue_incident(handed)  # nothing to continue: it never had a message
+    decisions = run(new, clock, handed, 31)
+    assert [d.outcome for d in decisions] == [COOLDOWN, INTERVENE]
+
+
 def test_memory_reset_forgets_everything(clock: FakeClock) -> None:
     engine = make_engine(clock, escalation=True)
     first_interventions(engine, clock, range(1, 3))

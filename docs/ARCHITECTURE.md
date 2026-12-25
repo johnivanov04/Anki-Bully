@@ -318,7 +318,7 @@ application identifier:
 |---|---|---|---|
 | Focus-loss episode | One absence from Anki | Reported after the grace period | Anki is active again |
 | Inactivity episode | One idle period | Reported at the threshold | Review activity, or the end of a reported absence (see below). Paused, not ended, while an Anki dialog or card audio is active. |
-| Incident | One distraction period: the overlapping episodes | First reported episode | Review activity while Anki is active, **or returning to Anki from a reported absence** (Phase 3.1), a break, or the session ending |
+| Incident | One distraction period: the overlapping episodes | First reported episode | Review activity while Anki is active, **or returning to Anki from a reported absence** (Phase 3.1; not while the phone still reports a picked app), a break, or the session ending |
 | Intervention | A message the add-on delivers | One per incident, plus optional reminders while it stays active | — |
 
 Session summaries and escalation count incidents. The log's "N this
@@ -983,7 +983,10 @@ the service, so no socket exists. The design and its research are in
 - **Settings restarts.** `apply_config()` wraps a tracking reinstall in
   `begin_reconfigure()`/`end_reconfigure()`: the phone keeps its session
   token, and an open Android episode is re-emitted into the new tracker
-  with its original start, instead of being counted as a new one.
+  with its original start. `InterventionEngine.continue_incident()` then
+  treats it as the incident that was open (its message count, reminder
+  schedule and escalation step carry over through
+  `InterventionMemory.carried`), and analytics count it once.
 - **Lifecycle hooks.** No new `gui_hooks`. The service is started by
   `_apply_companion()` (from `_install`, `apply_config` and
   `profile_did_open`) and stopped by `_stop_companion()` (from

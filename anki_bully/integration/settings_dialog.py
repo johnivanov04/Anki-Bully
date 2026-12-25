@@ -920,6 +920,7 @@ class SettingsWindow:
         hooks = self._hooks.companion
         if hooks is None:
             return
+        self._show_status("")  # an earlier result ("Phone unpaired.") no longer applies
         if self._pairing is not None and self._pairing.is_open:
             self._pairing.bring_to_front()
             return

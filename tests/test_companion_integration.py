@@ -29,7 +29,7 @@ from anki_bully.core.breaks import BreakTimer
 from anki_bully.core.companion_hub import Monitoring, Platform
 from anki_bully.core.distraction import DistractionKind
 from anki_bully.core.interventions import InterventionMemory
-from anki_bully.core.messages import PHONE_MESSAGES, Personality
+from anki_bully.core.messages import PHONE_MESSAGES, PHONE_REMINDERS, Personality
 from anki_bully.core.report import DateRange
 from anki_bully.core.storage import (
     ANALYTICS_FILE,
@@ -146,6 +146,11 @@ def review(anki: FakeAnki) -> None:
 
 def phone_tooltips(anki: FakeAnki) -> list[str]:
     pool = [html.escape(m) for m in PHONE_MESSAGES[Personality.FRIENDLY]]
+    return [t.html for t in anki.tooltips if any(m in t.html for m in pool)]
+
+
+def phone_reminders(anki: FakeAnki) -> list[str]:
+    pool = [html.escape(m) for m in PHONE_REMINDERS[Personality.FRIENDLY]]
     return [t.html for t in anki.tooltips if any(m in t.html for m in pool)]
 
 
@@ -502,6 +507,29 @@ def test_a_settings_restart_keeps_the_phone_session_and_its_episode(
     tracker = addon.active_controller().tracker  # type: ignore[union-attr]
     assert tracker.external_active(PHONE)  # handed to the new tracker
     assert len(phone_tooltips(anki)) == 1  # no second message for the same episode
+    anki.wait(40)  # past the cooldown, which held a second message before the fix
+    assert len(phone_tooltips(anki)) == 1
+    assert addon._intervention_memory.session_incidents == 1  # no extra escalation step
+
+
+def test_after_a_settings_restart_reminders_keep_the_episodes_schedule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reminders = {"persistent_reminders": True, "reminder_interval_seconds": 60}
+    anki = start(monkeypatch, **reminders)
+    phone = android(anki)
+    phone.send("distraction")
+    anki.wait(1)  # the first message
+    anki.wait(10)
+    anki.mw.addonManager.save_config_in_editor(
+        MODULE, {**CONFIG, **reminders, "inactivity_threshold_seconds": 90}
+    )
+    anki.wait(45)  # about 56 s after the first message: nothing new yet
+    assert len(phone_tooltips(anki)) == 1
+    assert phone_reminders(anki) == []
+    anki.wait(10)  # the reminder, 60 s after the first message
+    assert len(phone_tooltips(anki)) == 1
+    assert len(phone_reminders(anki)) == 1
 
 
 def test_leaving_review_ends_the_phone_session(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -610,6 +638,52 @@ def test_phone_metrics_are_recorded_separately(monkeypatch: pytest.MonkeyPatch) 
     assert row.phone_thresholds == 0
     assert sum(row.seconds.values()) == row.total_seconds  # nothing double-counted
     assert row.seconds[Category.DISTRACTED] == 20
+
+
+def test_returning_to_anki_keeps_counting_the_phone_episode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    anki = start(monkeypatch, analytics_enabled=True)
+    phone = android(anki)
+    phone.send("distraction")
+    anki.wait(5)
+    anki.switch_away()
+    anki.wait(10)
+    anki.come_back()
+    anki.wait(10)  # back in Anki, but the picked app is still open on the phone
+    tracker = addon.active_controller().tracker  # type: ignore[union-attr]
+    assert tracker.external_active(PHONE)
+    phone.send("cleared")
+    anki.wait(5)
+    anki.move_to_state("overview")
+    (row,) = _rows(anki)
+    assert row.episodes[PHONE] == 1
+    assert row.incidents == 1
+    assert row.seconds[Category.DISTRACTED] == 25  # never counted as focus
+    assert sum(row.seconds.values()) == row.total_seconds
+
+
+def test_a_settings_restart_after_returning_doesnt_count_the_phone_episode_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    anki = start(monkeypatch, analytics_enabled=True)
+    phone = android(anki)
+    phone.send("distraction")
+    anki.wait(5)
+    anki.switch_away()
+    anki.wait(10)
+    anki.come_back()
+    anki.wait(2)
+    anki.mw.addonManager.save_config_in_editor(
+        MODULE, {**CONFIG, "analytics_enabled": True, "inactivity_threshold_seconds": 90}
+    )
+    anki.wait(10)
+    phone.send("cleared")
+    anki.wait(5)
+    anki.move_to_state("overview")
+    (row,) = _rows(anki)
+    assert row.episodes[PHONE] == 1
+    assert row.incidents == 1
 
 
 def test_iphone_thresholds_are_counts_not_durations(monkeypatch: pytest.MonkeyPatch) -> None:

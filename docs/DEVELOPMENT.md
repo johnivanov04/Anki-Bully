@@ -519,12 +519,12 @@ and a scratch deck. On macOS, allow the firewall prompt if one appears
 | 115 | **Pair phone…** | A window with a QR code, a typed code, the address (this computer's local IP and port) and a 2:00 countdown. Now something listens on that address only, not on `127.0.0.1` or `*`. |
 | 116 | In the simulator: `code <typed code> <address>` | Both show the same six-digit code. Choose **Codes match**: "Paired". The simulator says `paired`. |
 | 117 | Pair again and choose **Don't match**; and once more, let the 2 minutes run out | Nothing is paired either time; the old pairing still works. The window says why. |
-| 118 | Close the pairing window, start reviewing | The simulator says `connected` and `desktop says: studying`. Settings shows "Android phone paired, connected, monitoring." |
+| 118 | Close the pairing window, start reviewing; then type `active` in the simulator | The simulator says `connected` and `desktop says: studying`. Settings shows "Android phone paired, connected, waiting for the phone.", then after `active` "…connected, monitoring." |
 | 119 | Android: `pick`, wait for the message, then `drop` | One phone message (the right personality), spoken if voice is on (system voice). The Focus Report later shows the phone line. |
 | 120 | `pick` while also inactive past your threshold | One message, not two. |
 | 121 | `pick`, then `offline` and wait 60 s | The phone becomes unavailable (Settings), no further message, and the episode ends (no reminders keep coming). |
 | 122 | Take a 1-minute break (Tools → Anki Bully) | The simulator says `break`, then `bye: session_end` and `disconnected`; `pick` says "not sent". After the break it reconnects by itself. |
-| 123 | Change a detection setting (e.g. a threshold) and save during review with an episode open | The simulator stays connected or reconnects with the **same** session; no second message for the same episode. |
+| 123 | With an episode open, switch to another app and back, then change a detection setting (e.g. a threshold) and save | The simulator stays connected or reconnects with the **same** session; no second first message for the same episode (reminders continue its schedule); the Focus Report counts one incident and one phone episode. |
 | 124 | Simulator `--iphone`: pair, review, `usage 30`, then `usage 30` again, then `usage 60` within the cooldown | One "…reached 30 seconds this session" message; the repeat is ignored; the 60 s report is dropped during the cooldown, not shown later. |
 | 125 | Leave review (deck list), then quit Anki | The simulator disconnects each time; nothing listens afterwards. |
 | 126 | **Unpair** in Settings while connected | Confirmation; the simulator disconnects at once and can't reconnect; `profiles/<key>/companion.json` is gone. |

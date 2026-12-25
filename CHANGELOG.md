@@ -75,6 +75,19 @@ Design and as-built notes: `docs/MOBILE.md` §15.
   limits, and the iPhone limitation (monitoring may continue until a
   phone-side schedule ends; a proposal, not approved for release).
 
+### Fixed (manual acceptance testing)
+- A phone episode open during a settings change that restarts tracking was
+  counted as a new incident: a second first message, an extra escalation
+  step, and a second phone episode in analytics. It now continues the same
+  incident.
+- Switching away from Anki and back ended the incident and dropped an open
+  phone episode, so the rest of it counted as focus. Only the phone ends a
+  phone episode now.
+- The settings window kept showing "Phone unpaired." after a new pairing
+  started.
+- The simulated phone could show the confirmation code of an earlier
+  attempt.
+
 ## Unreleased: Phase 6B.1, transport hardening and session safety (branch `feature/mobile-companion`)
 
 Spikes only; the add-on is unchanged. Results: `docs/MOBILE-6B.md` §9.

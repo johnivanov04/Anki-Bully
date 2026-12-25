@@ -74,7 +74,7 @@ MAX_QUEUED_SIGNALS = 64
 class PhoneEvents(Protocol):
     """What the review session controller accepts from the companion (main thread)."""
 
-    def phone_distraction(self, started_at: float) -> None: ...
+    def phone_distraction(self, started_at: float, *, continued: bool = False) -> None: ...
 
     def phone_episode_ended(self) -> None: ...
 
@@ -254,7 +254,7 @@ class CompanionService:
             events = self._events()
             if events is not None:
                 if started is not None:
-                    events.phone_distraction(started)
+                    events.phone_distraction(started, continued=True)
                 events.set_phone_monitored(self._monitored)
 
     def _set_study(self, state: str) -> None:

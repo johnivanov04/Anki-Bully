@@ -104,6 +104,10 @@ class InterventionMemory:
     """The incident's first intervention was held back by the cooldown."""
     carry_over: bool = False
     """The last session ended by reconfiguration; the next one continues its counts."""
+    carried: tuple[int, float | None] | None = None
+    """The incident open when the last session ended by reconfiguration, if it had a
+    message: its intervention count and last intervention time. A phone episode handed
+    to the new session continues it (:meth:`InterventionEngine.continue_incident`)."""
 
     def reset(self) -> None:
         for f in fields(self):
@@ -294,6 +298,11 @@ class InterventionEngine:
         intervention counts. The cooldown is global and always kept.
         """
         m = self._memory
+        m.carried = (
+            (m.incident_interventions, m.incident_last_intervention_at)
+            if carry_over and m.incident_id is not None and m.incident_interventions > 0
+            else None
+        )
         resolved = m.clear_incident()
         m.session_id = None
         if not carry_over:
@@ -301,6 +310,23 @@ class InterventionEngine:
             m.session_interventions = 0
         m.carry_over = carry_over
         return resolved
+
+    def continue_incident(self, state: DistractionState | None) -> None:
+        """A phone episode open across a settings restart was handed to the new session.
+
+        If the incident it belonged to already had its message, the new session's
+        incident continues it: no second first message and no extra escalation step;
+        reminders (if on) keep their schedule. Call right after recording the episode.
+        """
+        m = self._memory
+        carried, m.carried = m.carried, None
+        if carried is None or state is None or state.incident_id is None:
+            return
+        self._sync(state)
+        if m.incident_id != state.incident_id or m.incident_interventions:
+            return
+        m.session_incidents = max(0, m.session_incidents - 1)  # the same incident, not a new one
+        m.incident_interventions, m.incident_last_intervention_at = carried
 
     # -- Internals ----------------------------------------------------------
 

@@ -388,7 +388,9 @@ class ReviewSessionTracker:
         starts now. Leaving again is therefore a new incident (after the grace
         period), even if no card was graded in between, and coming back is
         never immediately punished as inactivity. A return before the grace
-        period changes nothing.
+        period changes nothing. If the phone still reports one of the picked
+        apps, the incident stays open: that episode ends only when the phone
+        says so.
         """
         s = self._session
         if s is None or self._suspended or s.focus.away_since is None:
@@ -401,7 +403,8 @@ class ReviewSessionTracker:
             s.focus_episode_reported = False
             s.last_activity_at = now
             s.inactivity_reported = False
-            self._close_incident(s)
+            if DistractionKind.PHONE not in s.external_kinds:
+                self._close_incident(s)
         return away
 
     # -- Periodic checks ------------------------------------------------------

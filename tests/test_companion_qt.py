@@ -172,6 +172,10 @@ def test_pairing_from_the_settings_window(
         window._unpair.click()
         assert not companion.service.status().paired
         assert "unpaired" in window._status.text()
+        window._pair.click()  # pairing again: the old result mustn't stay on screen
+        assert "unpaired" not in window._status.text()
+        assert window._pairing is not None
+        window._pairing.close()
     finally:
         window.close()
         qt_layout.settle(app)

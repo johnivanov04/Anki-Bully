@@ -725,7 +725,10 @@ incident like the other detectors. `cleared`, a confirmed screen-off and
 `unavailable` (including an expired lease) call `phone_episode_ended()`.
 "Unavailable" ends the episode as unknown: it never becomes focus or
 distraction. Message precedence: phone, then switching away, then
-inactivity.
+inactivity. Returning to Anki doesn't end a phone episode or its incident;
+only the phone does. A settings restart hands an open episode to the new
+tracker as the same incident (`InterventionEngine.continue_incident`): no
+new first message or escalation step, and analytics count it once.
 
 **iPhone.** `usage` → `phone_usage(used_s)` → `InterventionEngine.nudge`:
 one reminder through the shared cooldown, dispatcher and voice channel, or
@@ -749,8 +752,12 @@ writing. Definitions are in [ANALYTICS.md](ANALYTICS.md) ("Phone companion").
 - **§8 item 3, iPhone:** a suspended iPhone can't reliably receive "stop"
   (6B.1). Monitoring on iPhone will be a bounded schedule the user starts
   on the phone; see [PRIVACY.md](PRIVACY.md), "iPhone: monitoring may
-  outlast the session". That proposal **isn't approved for release**; it
-  needs review before the iPhone app ships.
+  outlast the session". Accepted as the development contract for Phase 8
+  (explicit start on the phone, a visible end time, 15, 30, 60 or 120
+  minutes, an immediate Stop, no extension by the desktop, and the
+  disclosure that monitoring may continue until it ends after the desktop
+  disconnects). It **isn't approved for release**: it needs physical-device
+  and privacy review before the iPhone app ships.
 - **§8 item 9:** *Delete all focus data* doesn't remove the pairing;
   **Unpair** does. They're separate controls, as analytics and learned
   timings are.
@@ -762,6 +769,58 @@ writing. Definitions are in [ANALYTICS.md](ANALYTICS.md) ("Phone companion").
   three systems). Residual risks are in [PRIVACY.md](PRIVACY.md).
 - **Strict focus mode** is phone-only: the protocol has no message that
   could start, extend or end blocking.
+
+### 15.1 Manual acceptance (December 2026)
+
+Run on macOS with an isolated GUI Anki 26.9.4 (separate data folder,
+scratch deck, the add-on copied in), the simulated phones from
+`tools/companion_phone_sim.py`, and terminal checks (`lsof`, the add-on's
+log, the analytics database read-only). Rows are DEVELOPMENT.md's.
+
+| Row | Result |
+|---|---|
+| 113 Off by default | Passed. Buttons disabled; only Anki's own `127.0.0.1` media server listening. |
+| 114 Turn on | Passed. "No phone paired yet"; nothing listens outside pairing and reviews. |
+| 115 Pairing window | Passed. Listener on the local address only; a real iPhone camera read the QR code. |
+| 116 Pair | Passed. Matching codes; key file `0600`; listener closed after pairing. |
+| 117 Don't match, expiry | Passed. Nothing paired either way; an existing pairing survives a refused attempt. |
+| 118 Connect | Passed. Shows "waiting for the phone" until the phone reports monitoring active (row text corrected). |
+| 119 Android message | Passed. One message, in-app and system voice; `drop` ends the episode. |
+| 120 Phone + inactivity | Passed, in three orders: one message each time. |
+| 121 Connection lost | Passed. Unavailable after the 45 s lease; reconnects by itself. |
+| 122 Break | Passed. Listener closed; events refused; reconnects after the break. |
+| 123 Settings during monitoring | **Failed, fixed, passed on retest.** See below. |
+| 124 iPhone thresholds | Passed. One reminder; the repeat ignored; 60 s in the cooldown dropped, not shown later. |
+| 125 Leave review, quit | Passed. Disconnects; nothing listens; no process left. |
+| 126 Unpair | Passed. Disconnects at once; the old key is refused; the key file is gone. |
+| 127 Profiles | Passed. A new profile isn't paired; switching back finds the pairing. |
+| 128 Log | Passed. 235 lines: no message text, device ID, key, phone address, code or card ID. |
+| 129 Windows, Linux | **Not performed** (no one available on those systems). CI covers them automatically, not their firewalls or speech. |
+
+Focus Report and CSV: passed. The phone line and columns are separate,
+iPhone usage appears only as counts, and the totals reconcile with the
+database.
+
+**Defects found and fixed:**
+
+1. *A phone episode handed across a settings restart became a new
+   incident* (second message, extra escalation step, counted twice). The
+   engine now continues the carried incident.
+2. *Returning to Anki ended the incident and dropped an open phone episode*
+   (its time counted as focus). The tracker now keeps the incident while the
+   phone reports a picked app.
+3. *The settings window kept "Phone unpaired." after a new pairing.* The
+   note is cleared when pairing starts.
+4. *The simulated phone could show a stale confirmation code* (test tool
+   only).
+
+Each has a regression test that fails without the fix.
+
+**Other observations:** the 6B AB Link Spike app on a real iPhone paired
+with the production desktop by scanning the QR code (informal, unplanned).
+For up to 45 s after a phone drops off, the status can read "not
+connected, monitoring" (the lease); clearer wording is a possible
+improvement.
 
 ## Sources
 

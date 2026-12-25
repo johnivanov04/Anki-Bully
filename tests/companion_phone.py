@@ -112,6 +112,7 @@ class SimulatedPhone:
             return False
 
     def _pair(self, ticket: Ticket, wait: float) -> bool:
+        self.shown_code = None  # never show a code left over from an earlier attempt
         nonce = secrets.token_hex(16)
         ctx = client_context(ticket.offer_id, tls_psk(ticket.secret))
         with (

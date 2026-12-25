@@ -304,8 +304,12 @@ class ReviewSessionController:
 
     # -- Phone companion (main thread; see integration/companion.py) ----------
 
-    def phone_distraction(self, started_at: float) -> None:
-        """The paired Android phone reports distracting app use since ``started_at``."""
+    def phone_distraction(self, started_at: float, *, continued: bool = False) -> None:
+        """The paired Android phone reports distracting app use since ``started_at``.
+
+        ``continued``: the episode was open before a settings restart and is handed
+        to the new session; it continues its incident rather than starting one.
+        """
         tracker = self._tracker
         if not tracker.is_active or tracker.detection_suspended:
             return
@@ -325,6 +329,8 @@ class ReviewSessionController:
         self._observe()
         if self._interventions is not None:
             try:
+                if continued:
+                    self._interventions.engine.continue_incident(tracker.distraction_state())
                 self._interventions.on_tick(tracker.distraction_state())
             except Exception:
                 self._logger.exception("Intervention failed.")
