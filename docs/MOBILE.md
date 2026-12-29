@@ -752,8 +752,8 @@ writing. Definitions are in [ANALYTICS.md](ANALYTICS.md) ("Phone companion").
 - **§8 item 3, iPhone:** a suspended iPhone can't reliably receive "stop"
   (6B.1). Monitoring on iPhone will be a bounded schedule the user starts
   on the phone; see [PRIVACY.md](PRIVACY.md), "iPhone: monitoring may
-  outlast the session". Accepted as the development contract for Phase 8
-  (explicit start on the phone, a visible end time, 15, 30, 60 or 120
+  outlast the session". Accepted as the development contract for the iPhone app
+  (Phase 7; explicit start on the phone, a visible end time, 15, 30, 60 or 120
   minutes, an immediate Stop, no extension by the desktop, and the
   disclosure that monitoring may continue until it ends after the desktop
   disconnects). It **isn't approved for release**: it needs physical-device
@@ -821,6 +821,79 @@ with the production desktop by scanning the QR code (informal, unplanned).
 For up to 45 s after a phone drops off, the status can read "not
 connected, monitoring" (the lease); clearer wording is a possible
 improvement.
+
+## 16. Phase 7: the iPhone app as built
+
+`mobile/ios/` (SwiftUI app + DeviceActivity monitor extension, iOS 17.4+), on
+`feature/mobile-companion`. Build, install and the 7.1 checklist:
+[mobile/ios/README.md](../mobile/ios/README.md). Nothing here is part of
+the add-on or its package, and the desktop is unchanged from 6C (`530fa7e`).
+
+**Reused, not copied:** the 6B spikes' measurements and Network.framework
+TLS setup; the code was rewritten around protocol v1 as the desktop parses
+it (`Shared/Core/Wire.swift` mirrors `core/companion_protocol.py`, with the
+desktop's reference vectors in the unit tests).
+
+**Layers** (`Shared/` is compiled into both the app and the extension):
+
+| Part | Role |
+|---|---|
+| `Shared/Core/Wire.swift`, `Pairing.swift` | Exact-key schemas for the messages an iPhone may send (hello, status, usage, hb, unpair, pair) and receive; HKDF, offer IDs, the six-digit code, QR-link and typed-code parsing (literal IP addresses only). |
+| `Shared/Core/Link.swift` | Network.framework TLS 1.2, ECDHE-PSK-CHACHA20 only, 5 s deadlines, Wi-Fi only (cellular prohibited). Errors map to refused, unreachable, local network denied, not accepted, timeout. |
+| `Shared/Core/Credential.swift` | The device key and the desktop's address: one Keychain item, `AfterFirstUnlockThisDeviceOnly`, not synchronised, shared with the extension through a Keychain access group. Never printed. |
+| `Shared/Core/SharedState.swift` | The App Group file the extension also uses (`flock`-locked): message numbering, the running schedule's binding and end, the block's end, and two status notes. No key, address, selection or history. |
+| `Shared/Core/Monitoring.swift` | The rules: thresholds, durations, the end tolerance, what a threshold does, and launch-time clean-up (`Reconciliation`). Pure. |
+| `Shared/ScreenTime/` | FamilyControls, DeviceActivity and ManagedSettings behind small protocols; `CompanionController` (start, stop, unpair, reconcile) and `MonitorHandler` (the extension's callbacks). |
+| `Shared/Core/Log.swift` | The only logging API: a fixed event plus at most a number. No strings, so no codes, keys, IDs, addresses or app choices can be logged. |
+| `App/` | SwiftUI: Welcome, Home, the app picker, Pairing (camera only while the scanner is open; typed code as the alternative), Settings, Privacy, Troubleshooting. |
+| `Monitor/StudyMonitor.swift` | The DeviceActivityMonitor subclass: forwards callbacks to `MonitorHandler`. |
+
+**Event and lifecycle contract (as implemented):**
+
+1. The user starts accountability **on the iPhone**, for 15, 30, 60 or 120
+   minutes. The app first asks the desktop for its state: it must be
+   reviewing (not idle, not on a break). The schedule is bound to that
+   review session's token and records its end **before** iOS schedules it;
+   if iOS refuses, the record is removed and nothing is claimed.
+2. iOS reports cumulative use of the chosen apps at 10, 30, 60, 120 and
+   180 s (`includesPastActivity: false`, so earlier use doesn't count;
+   hence iOS 17.4 as the minimum). Each report is a point event: `usage{used_s}` with the
+   callback's age. Never a duration, a "stopped" signal or a response time.
+3. At each threshold the extension connects, reads the study state and:
+   - same session, reviewing → sends it and waits for the acknowledgement;
+   - same session, on a break → drops it;
+   - another session, or idle → **stops the schedule** (its count belongs
+     to the old session);
+   - unreachable, refused, local network denied → drops it.
+   Nothing is queued or retried; each threshold is reported at most once.
+   The desktop independently rejects wrong-session, stale (> 60 s),
+   duplicate and break-time events (6C).
+4. The schedule always ends at its end time; the desktop can't extend it.
+   **Stop** ends it at once (and tells the desktop if it's reachable).
+   Late "interval ended" callbacks from a replaced schedule are ignored
+   (30 s tolerance), and an old schedule's stop never stops a newer one.
+5. Strict focus is phone-only: the user picks a duration (≥ 15 min), the
+   schedule is created first and shields go up only once it exists; the
+   extension lifts them at the planned end, Stop lifts them at once.
+   Revoking Screen Time access or deleting the app lifts them too (6B.1).
+   The desktop has no message that touches a block.
+6. At launch and on return to the foreground the app reconciles: anything
+   past its end, without a schedule, or without Screen Time access is
+   cleared; shields with no block behind them are lifted (only Anki
+   Bully's own named store is ever cleared).
+
+**Delivery limits (iOS, not worked around):** the extension runs only when
+iOS calls it, so the desktop can't reach the phone: a "session ended" on
+the desktop is seen at the next threshold, or not at all. Until then the
+schedule runs to its end, reporting nothing (the desktop's listener is
+closed when it isn't reviewing). The app discloses this on Home and in
+Privacy. There's no background socket, heartbeat or timer.
+
+**Not yet verified (Phase 7.1):** everything that needs a physical iPhone
+and signing: Screen Time authorization, the picker, real threshold
+callbacks, delivery from the extension with the app closed, shields,
+clean-up after restarts, long sessions. The Simulator runs the unit tests
+and the screens with demo data, not Screen Time.
 
 ## Sources
 

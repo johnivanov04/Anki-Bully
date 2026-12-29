@@ -29,10 +29,14 @@ is still open.
 | 3 | Intervention engine (3.1: reliability) | ✅ |
 | 4 | Settings interface (4.1: layout polish) | ✅ v0.2.0 |
 | 5 | Local focus analytics and remembered timings (5.1: finalization) | ✅ v0.3.0 |
-| 6 | Mobile communication | 6A–6B.1 research and spikes done; 6C desktop integration on the mobile branch, in review |
-| 7 | Android companion app | planned |
-| 8 | iOS companion app | planned |
-| 9 | Production release | in progress (v0.3.0 beta ready to publish) |
+| 6 | Mobile communication | 6A–6B.1 research and spikes done; 6C desktop integration done on the mobile branch (macOS checked by hand) |
+| 7 | iPhone companion app (7.1: physical-device reliability) | 7 built on the mobile branch, in review; 7.1 next |
+| 8 | TestFlight and App Store preparation | planned |
+| 9 | Public release | in progress (v0.3.0 desktop beta ready to publish) |
+
+**Roadmap change (December 2026):** the iPhone comes first. Android is
+deferred indefinitely and isn't needed for the first release; the desktop
+keeps its Android support from 6C (off by default, no Android app exists).
 
 ## Phase 0: Project foundation ✅
 
@@ -201,7 +205,7 @@ Deferred from the earlier plan:
 - **Android TLS:** the documented Bouncy Castle client replaces the
   undocumented platform route. Windows listener CI passes.
 
-**6C: desktop integration (in review)** on `feature/mobile-companion`, off
+**6C: desktop integration ✅** on `feature/mobile-companion`, off
 by default. See [MOBILE.md](MOBILE.md) §15:
 - TLS listener that runs only while pairing or studying; QR and typed-code
   pairing with a confirmation code; one phone per profile; Unpair.
@@ -211,7 +215,8 @@ by default. See [MOBILE.md](MOBILE.md) §15:
 - Separate phone metrics (analytics schema 2), phone messages for each
   personality, and a *Phone companion* section in Settings.
 
-**Next:** review 6C; physical Android testing; then Phase 7.
+Manual acceptance on macOS passed (MOBILE.md §15.1); Windows and Linux are
+still to be checked by hand.
 
 Original scope:
 - Versioned, documented local event protocol (parsed in `core/`)
@@ -220,16 +225,42 @@ Original scope:
 - A new `DistractionKind` for companion signals, flowing through the
   existing incident and intervention pipeline
 
-## Phase 7: Android companion app
+## Phase 7: iPhone companion app (built, in review)
 
-- Sends minimal, content-free distraction events to a paired desktop
-- No app names, URLs or notification contents ever leave the phone
+Native SwiftUI app plus a DeviceActivity monitor extension in `mobile/ios/`,
+on `feature/mobile-companion`. See [MOBILE.md](MOBILE.md) §16 and
+[mobile/ios/README.md](../mobile/ios/README.md).
+- Pairing by QR code or typed code with the existing protocol v1 (TLS 1.2
+  ECDHE-PSK); the key lives in the Keychain on this device only.
+- **Accountability:** started on the iPhone for 15, 30, 60 or 120 minutes
+  while Anki reviews; Anki hears when the chosen apps reach 10 s, 30 s, 1, 2
+  and 3 minutes of use in total. Point events only: no durations, no
+  "stopped" signal, nothing queued.
+- **Strict focus (optional):** blocks the chosen apps on the phone for a
+  chosen time; Stop lifts it at once. The desktop can't start, extend or
+  lift it.
+- Tested with unit tests on the Simulator and against the production
+  desktop code; not yet on a physical iPhone, and device builds wait for
+  your signing approval.
 
-## Phase 8: iOS companion app
+### Phase 7.1: Physical-device reliability (next)
 
-- Same protocol and privacy guarantees as Android, within iOS platform limits
+The checklist in [mobile/ios/README.md](../mobile/ios/README.md): pairing,
+threshold delivery with the app closed, breaks, session changes, Stop,
+schedule expiry, block clean-up after restarts, revocation and deletion,
+over sessions of 30–120 minutes.
 
-## Phase 9: Production release (in progress: v0.3.0 beta prepared; publication postponed for the natural voice)
+## Phase 8: TestFlight and App Store preparation
+
+- Family Controls **distribution** entitlement for the app and its extension
+  (Apple review), permanent bundle identifiers, App Store privacy labels,
+  review notes and a TestFlight beta.
+- Final privacy review of the bounded iPhone monitoring contract.
+
+Android: deferred indefinitely (the 6B spikes and the desktop's Android
+support remain for a later decision).
+
+## Phase 9: Public release (in progress: v0.3.0 beta prepared; publication postponed for the natural voice)
 
 - `.ankiaddon` packaging automation ✅ (reproducible, validated, checksums)
 - Release process, versioning and user documentation ✅ ([RELEASE.md](RELEASE.md),

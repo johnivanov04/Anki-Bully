@@ -1,0 +1,117 @@
+# Anki Bully Companion for iPhone (Phase 7). XcodeGen spec: the Xcode project, Info.plists
+# and entitlements are generated from this file and never committed.
+#
+#   cd mobile/ios && ./generate.sh
+#   xcodebuild -project AnkiBully.xcodeproj -scheme AnkiBully \
+#     -destination 'platform=iOS Simulator,name=iPhone 17' test
+#
+# Device builds need your Apple developer team (never committed):
+#   ANKIBULLY_BUNDLE_PREFIX=<prefix> ./generate.sh
+#   xcodebuild … DEVELOPMENT_TEAM=<team id> -allowProvisioningUpdates
+# ANKIBULLY_BUNDLE_PREFIX (an environment variable, written in literally by XcodeGen so
+# Xcode can register the App Group) sets the bundle identifiers, App Group and Keychain
+# group. generate.sh defaults it to dev.ankibully, a development placeholder.
+name: AnkiBully
+options:
+  deploymentTarget:
+    iOS: "17.4"
+  createIntermediateGroups: true
+settings:
+  base:
+    ANKIBULLY_BUNDLE_PREFIX: ${ANKIBULLY_BUNDLE_PREFIX}
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+targets:
+  AnkiBully:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared/Core
+      - Shared/ScreenTime
+      - path: Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    info:
+      path: Generated/App-Info.plist
+      properties:
+        CFBundleDisplayName: Anki Bully
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiresFullScreen: true
+        CFBundleURLTypes:
+          - CFBundleURLName: ankibully.pairing
+            CFBundleURLSchemes: [ankibully]
+        NSLocalNetworkUsageDescription: Anki Bully connects directly to Anki on your computer, over your Wi-Fi, to pair and to send short reminders while you review.
+        NSCameraUsageDescription: The camera reads the pairing QR code that Anki shows on your computer. It runs only while the scanner is open.
+        KeychainGroup: $(AppIdentifierPrefix)$(ANKIBULLY_BUNDLE_PREFIX).companion.shared
+        AppGroup: group.${ANKIBULLY_BUNDLE_PREFIX}.companion
+    entitlements:
+      path: Generated/App.entitlements
+      properties:
+        com.apple.developer.family-controls: true
+        com.apple.security.application-groups: ["group.${ANKIBULLY_BUNDLE_PREFIX}.companion"]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(ANKIBULLY_BUNDLE_PREFIX).companion.shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANKIBULLY_BUNDLE_PREFIX).companion
+        PRODUCT_NAME: AnkiBully
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    dependencies:
+      - target: AnkiBullyMonitor
+  AnkiBullyMonitor:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Monitor
+      - Shared/Core
+      - Shared/ScreenTime
+    info:
+      path: Generated/Monitor-Info.plist
+      properties:
+        CFBundleDisplayName: Anki Bully Monitor
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        KeychainGroup: $(AppIdentifierPrefix)$(ANKIBULLY_BUNDLE_PREFIX).companion.shared
+        AppGroup: group.${ANKIBULLY_BUNDLE_PREFIX}.companion
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).StudyMonitor
+    entitlements:
+      path: Generated/Monitor.entitlements
+      properties:
+        com.apple.developer.family-controls: true
+        com.apple.security.application-groups: ["group.${ANKIBULLY_BUNDLE_PREFIX}.companion"]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(ANKIBULLY_BUNDLE_PREFIX).companion.shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANKIBULLY_BUNDLE_PREFIX).companion.monitor
+        APPLICATION_EXTENSION_API_ONLY: YES
+  AnkiBullyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: AnkiBully
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANKIBULLY_BUNDLE_PREFIX).companion.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  AnkiBully:
+    build:
+      targets:
+        AnkiBully: all
+        AnkiBullyTests: [test]
+    test:
+      targets: [AnkiBullyTests]
+      gatherCoverageData: false

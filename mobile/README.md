@@ -1,7 +1,10 @@
-# Mobile companion apps (future)
+# Mobile companion apps
 
-Reserved for the Android and iOS companion apps planned for
-[Phases 6–8](../docs/ROADMAP.md). No app exists yet.
+- **iPhone app (Phase 7):** [`ios/`](ios/), a SwiftUI app and DeviceActivity
+  monitor extension for the desktop companion; development only, not
+  distributed. See [ios/README.md](ios/README.md).
+- **Android:** deferred indefinitely ([roadmap](../docs/ROADMAP.md)); the
+  desktop's Android support from 6C stays, but no Android app is planned yet.
 
 - **Design and feasibility:** [docs/MOBILE.md](../docs/MOBILE.md) (Phase 6A):
   Android and iOS findings, transport, pairing, protocol v1, threat model,
@@ -15,11 +18,11 @@ Reserved for the Android and iOS companion apps planned for
 
 Constraints any implementation must follow:
 
-- Send only minimal, content-free events (a phone-use episode started or
-  ended, with a relative time, and a monitoring status from a fixed list).
-  Never app names, identifiers, URLs or content.
-- Monitor only while the desktop reports an active study session.
+- Send only minimal, content-free events (on iPhone: a cumulative-use
+  threshold in seconds; a monitoring status from a fixed list). Never app
+  names, identifiers, URLs or content.
+- Monitor only in a bounded schedule the user starts during an active
+  review session; never extended by the desktop.
 - Use the local network after explicit pairing, with no cloud service.
 - Follow the [privacy guarantees](../docs/PRIVACY.md).
 
-Expected layout once app work starts: `mobile/android/` and `mobile/ios/`.

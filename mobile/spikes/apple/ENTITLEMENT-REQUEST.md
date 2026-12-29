@@ -1,5 +1,8 @@
 # Family Controls (Distribution) entitlement: request draft
 
+> **Superseded** by [`mobile/ios/ENTITLEMENT-REQUEST.md`](../../ios/ENTITLEMENT-REQUEST.md)
+> (Phase 7, matching the app as built). Kept as the 6B.1 record.
+
 Phase 6B.1 preparation. **Nothing has been submitted.** Submit only after reviewing
 this page; Apple's form is at
 <https://developer.apple.com/contact/request/family-controls-distribution> (Account

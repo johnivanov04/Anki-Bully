@@ -4,6 +4,45 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
+## Unreleased: Phase 7, iPhone companion app (branch `feature/mobile-companion`)
+
+Development only: not part of the add-on, its package or any release. The
+desktop add-on is unchanged.
+
+### Added
+
+- `mobile/ios/`: a SwiftUI iPhone app and DeviceActivity monitor extension
+  (iOS 17.4+, XcodeGen spec), using the existing protocol v1 and pairing:
+  QR or typed code, the six-digit comparison, reconnection, unpairing.
+  The device key lives in the Keychain (this device only).
+- Accountability monitoring: started on the iPhone for 15, 30, 60 or 120
+  minutes while Anki reviews; cumulative-use thresholds at 10, 30, 60, 120
+  and 180 s, each reported once to the bound review session; dropped (never
+  queued) during breaks or when Anki can't be reached; a new or ended review
+  session stops the schedule; Stop ends it at once.
+- Optional strict focus: phone-only app blocking for a chosen time, lifted at
+  its end or by Stop; launch-time clean-up of anything past its end.
+- 70 XCTest unit tests (protocol vectors from the desktop code, pairing,
+  Keychain, state file locking, thresholds, races, blocking, clean-up,
+  privacy) and `Tools/desktop_interop.py`, 37 checks of the Swift client
+  against the production desktop listener.
+- `mobile/ios/README.md` (build, install, entitlements, Phase 7.1 checklist)
+  and `mobile/ios/ENTITLEMENT-REQUEST.md` (draft, not submitted).
+
+- Phase 7.1: `mobile/ios/generate.sh` sets the bundle prefix
+  (`ANKIBULLY_BUNDLE_PREFIX`, default `dev.ankibully`) for the bundle IDs,
+  App Group and keychain group. Development-signed and installed on one
+  physical iPhone with the permanent prefix; pairing, typed code, refusal,
+  Screen Time authorization, app selection and unpairing passed. The
+  threshold, session lifecycle, strict focus, long-session and accessibility
+  checks were **not performed** (recorded in `mobile/ios/README.md`).
+
+### Changed
+
+- Roadmap: Phase 7 is the iPhone app, 7.1 physical-device reliability, 8
+  TestFlight and App Store preparation, 9 public release. Android is deferred
+  indefinitely.
+
 ## Unreleased: Phase 6C, desktop phone companion (branch `feature/mobile-companion`)
 
 The desktop side of the phone companion, in the add-on and **off by

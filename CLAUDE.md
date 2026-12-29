@@ -25,12 +25,17 @@ speech. The intervention engine is level-triggered (re-evaluated every tick
 against the current distraction state), with a global cooldown, cooldown
 recovery, optional persistent reminders and optional escalation. Break mode
 lives in Tools → Anki Bully. Do not implement later-phase features unless explicitly
-asked: mobile communication and apps (6-8), production release (9).
+asked: mobile communication and apps (6-8), public release (9). Roadmap
+(December 2026): Phase 7 is the iPhone app, 7.1 physical-device reliability,
+8 TestFlight and App Store preparation, 9 public release; Android is
+deferred indefinitely.
 Phases 6A (research, isolated prototype) and 6B (device spikes) are on
 branch `feature/mobile-companion`: see `docs/MOBILE.md` and
 `docs/MOBILE-6B.md`. **Phase 6C** (same branch) adds the desktop side of
 the phone companion to the add-on, off by default (`docs/MOBILE.md` §15);
-no phone app exists yet. `mobile/prototype/` and `mobile/spikes/` are
+the iPhone app (**Phase 7**) is in `mobile/ios/` (Swift; built with
+XcodeGen and Xcode, never imported by the add-on or packaged; see
+`mobile/ios/README.md`). `mobile/prototype/` and `mobile/spikes/` are
 development-only and never imported by `anki_bully/` or packaged. It needs
 Python 3.13: `uv run -p 3.13 --no-project --with pytest pytest
 mobile/prototype`. It sets no `SSLContext` properties, because Anki patches
