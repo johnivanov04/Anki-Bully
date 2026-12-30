@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support · Card Bully and Anki Bully</title>
+<meta name="description" content="Set up the Anki Bully desktop add-on and pair the Card Bully iPhone app.">
+<link rel="icon" href="../icon.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="../">Anki Bully and Card Bully</a></p>
+<h1>Support</h1>
+<p>The <strong>Card Bully</strong> iPhone app works together with the <strong>Anki Bully add-on</strong> in Anki on your computer (Windows, macOS or Linux, Anki 25.07 or later). It doesn't work with AnkiMobile, AnkiWeb or AnkiDroid, and does nothing on its own.</p>
+<p><strong>Coming soon:</strong> Card Bully isn't available yet. It will first be offered as a small, invitation-only TestFlight beta, and isn't on the App Store. It works with Anki Bully <strong>0.4.0b1</strong> or later, which beta testers receive with their invitation. These steps are for them.</p>
+
+<h2 id="install">1. Install the add-on in Anki on your computer</h2>
+<ol class="steps">
+<li>Open Anki on your computer. You need version 25.07 or later (Help → About).</li>
+<li>Beta testers receive an <code>.ankiaddon</code> file. In Anki: Tools → Add-ons → <strong>Install from file…</strong>, and choose the file. (Once the add-on is published on AnkiWeb, you'll be able to use Tools → Add-ons → Get Add-ons… with its code instead.)</li>
+<li>Restart Anki when it asks.</li>
+</ol>
+
+<h2 id="turn-on">2. Turn on the phone companion</h2>
+<ol class="steps">
+<li>In Anki: Tools → Anki Bully → Settings… → <strong>Detection</strong> tab.</li>
+<li>Under <strong>Phone companion</strong>, tick <strong>Use a paired phone (local network)</strong>, and click <strong>Save</strong>.</li>
+<li>Your computer may ask whether Anki may accept incoming network connections. Allow it on your home or private network.</li>
+</ol>
+
+<h2 id="pair">3. Pair your iPhone</h2>
+<ol class="steps">
+<li>Put your iPhone and computer on the <strong>same Wi-Fi</strong>.</li>
+<li>In Anki: Tools → Anki Bully → Settings… → Detection → <strong>Pair phone…</strong>. A QR code appears for 2 minutes.</li>
+<li>In Card Bully, tap <strong>Pair with Anki</strong> and scan the code (or type the code and address shown under it). Allow Local Network access when iOS asks.</li>
+<li>Check that your iPhone and Anki show the <strong>same six digits</strong>, then click <strong>Codes match</strong> in Anki on your computer. If they differ, click <strong>Don't match</strong>.</li>
+</ol>
+
+<h2 id="use">4. Use it</h2>
+<ol class="steps">
+<li>In Card Bully, tap <strong>Allow Screen Time access</strong> and confirm, then <strong>Choose</strong> the apps that distract you.</li>
+<li>Start reviewing in Anki, then tap <strong>Start</strong> in Card Bully (choose 15 minutes to 2 hours).</li>
+<li>If you use your chosen apps during the session, Anki Bully reminds you on your computer. <strong>Stop</strong> ends the session at any time; it also ends by itself at its end time.</li>
+</ol>
+<p>The beta doesn't block apps; it only tells Anki when your chosen apps have been used.</p>
+
+<h2 id="trouble">Troubleshooting</h2>
+<ul>
+<li><strong>"Anki can't be reached":</strong> Anki Bully listens only while you're reviewing (not on the deck list or during a break). Check both devices are on the same Wi-Fi; guest and some school or office networks block devices from reaching each other. If it still fails, turn the iPhone's Wi-Fi off and on.</li>
+<li><strong>"Anki doesn't recognise this iPhone":</strong> it was unpaired on the computer, or another phone was paired. Pair again.</li>
+<li><strong>"Can't use the local network":</strong> iPhone Settings → Privacy &amp; Security → Local Network → turn on Card Bully.</li>
+<li><strong>Nothing happens when I use my apps:</strong> check that Screen Time access is allowed, that the apps you use are among the ones you chose, that the session is still running, and that Anki is reviewing (reminders aren't given during a break).</li>
+<li><strong>Your computer's address changed:</strong> pair again; the new code carries the new address.</li>
+</ul>
+
+<h2 id="contact">Contact</h2>
+<p>Report problems or ask questions at <a href="https://github.com/johnivanov04/Anki-Bully/issues">github.com/johnivanov04/Anki-Bully/issues</a>. Beta testers can also use TestFlight's Send Beta Feedback. Please don't post personal information or pairing codes. See also the <a href="../privacy/">privacy policy</a>.</p>
+<p class="meta">Anki Bully and Card Bully are an independent, unofficial project, not made by, affiliated with or endorsed by Anki, AnkiMobile or Ankitects. Anki is a trademark of Ankitects Pty Ltd.</p>
+</main>
+</body>
+</html>
