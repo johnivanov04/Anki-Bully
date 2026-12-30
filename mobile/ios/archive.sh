@@ -59,7 +59,8 @@ icon=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBu
 enc=$(/usr/libexec/PlistBuddy -c "Print :ITSAppUsesNonExemptEncryption" "$app/Info.plist" 2>/dev/null || echo unset)
 [ "$enc" = false ] || { echo "ITSAppUsesNonExemptEncryption is $enc, expected false (release/APP-STORE.md §4)" >&2; fail=1; }
 # Strict focus (app blocking) stays out of the beta: Shared/Core/Features.swift.
-if grep -q -- "-DANKIBULLY_STRICT_FOCUS" "$out/xcodebuild.log"; then
+# swiftc receives -DANKIBULLY_STRICT_FOCUS; the name appears in the log only then (checked).
+if grep -q "ANKIBULLY_STRICT_FOCUS" "$out/xcodebuild.log"; then
   strict=on
   [ "${ANKIBULLY_ALLOW_STRICT_FOCUS:-}" = 1 ] || { echo "strict focus is compiled in; not allowed in this beta" >&2; fail=1; }
 else

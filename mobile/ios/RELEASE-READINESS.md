@@ -34,6 +34,22 @@ gate shrinks from V1–V7 to V1–V3: reminders, Stop and breaks.
 | Desktop tester package | `dist/anki_bully-0.4.0b1.ankiaddon`, 41 files, reproducible; companion included; no iPhone code, tools, user data or recordings; system voice |
 | Protocol compatibility | The app's client code against the 0.4.0b1 add-on's listener (interop checks) |
 
+**Automated verification (Phase 8B, commit `6a22266`):**
+
+| Check | Result |
+|---|---|
+| iOS unit tests (Simulator) | 77/77 (70 before, plus 7 for strict focus off) |
+| Build with strict focus switched back on | Compiles (tests and app) |
+| Interop: the app's client against the 0.4.0b1 add-on's listener | 37/37 |
+| Desktop: dev suite / Anki 25.7.5 / Anki 26.9.4 | 1,500 (30 skipped) / 1,714 / 1,714 passed |
+| Ruff, format, strict mypy | Clean |
+| Isolated real-Anki drivers: install-upgrade-removal / companion | 47/47, 30/30 |
+| CI, all 10 jobs (Linux, macOS, Windows × Anki 25.7.5 and 26.9.4; lint; package; install) | Passed, run 52658527803 |
+| Release archive 0.4.0 (1), clean tree, development-signed | All checks pass: icon, `ITSAppUsesNonExemptEncryption` false, strict focus off, entitlements on both bundles, no debug code. Unsigned SHA-256: app `9b2ac7cf…78e8`, extension `19cffbbc…74a1` (`build/archive/AnkiBully-0.4.0-1/MANIFEST.txt`) |
+| Tester package `anki_bully-0.4.0b1.ankiaddon` | Valid, 41 files, 188,731 bytes, SHA-256 `1b52518b67ffdf8ca26fa2284d1813ce7835b5a17da6e09f16d829cf74941697`, reproducible; no personal data |
+| Accessibility audit, light/dark × default/largest text | All four pass (dark/largest passed on a rerun; the first runs timed out while the Mac was overloaded, with no findings) |
+| Privacy scan of the commit | No team ID, device IDs, addresses, emails, names or keys |
+
 Still not verified on a real iPhone: reminders, Stop, breaks, long sessions,
 VoiceOver, and the beta's clean-up of an old block. They stay "not performed" in
 the README.

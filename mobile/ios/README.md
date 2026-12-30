@@ -181,7 +181,7 @@ group B; everything else is **not performed** (never assumed to pass).
 | 21 | Partly passed | Anki reachable: desktop logged "monitoring unavailable (unpaired)" and deleted the key. Anki unreachable: not performed. |
 | 22 | Partly passed | Phone showed "Anki doesn't recognise this iPhone". "Monitoring can't start": not performed. |
 | 23 | Not performed | Long session and battery. |
-| 24 | Not performed on a device | Automated part only (Phase 8A, Simulator): Apple's accessibility audit passes on every screen in light and dark mode at default and largest text, with the reviewed findings listed in `UITests/AccessibilityAuditTests.swift`. VoiceOver on an iPhone not tried. |
+| 24 | Not performed on a device | Automated part only (Phases 8A and 8B, Simulator; 8B with the Card Bully text and strict focus off): Apple's accessibility audit passes on every screen in light and dark mode at default and largest text, with the reviewed findings listed in `UITests/AccessibilityAuditTests.swift`. VoiceOver on an iPhone not tried. |
 | 25 | Not performed on a device | The logging API accepts only fixed event names and integers (unit tested); the device's log wasn't inspected. |
 
 Phases 8A and 8B added no device results: rows 8–20 and the device parts of 23–25
