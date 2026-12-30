@@ -6,8 +6,10 @@ fake link (``tests/companion_fakes``), so pairing is driven without sockets.
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
+import secrets
 import threading
 import time
 from collections.abc import Iterator
@@ -152,7 +154,7 @@ def test_pairing_from_the_settings_window(
         assert LAN_ADDRESS in pairing._manual.text()
         offer = companion.service.status().offer
         assert offer is not None
-        assert offer.manual_code() in pairing._manual.text()
+        assert offer.manual_code().replace("-", " ") in pairing._manual.text()
 
         result: list[bool] = []
         phone = threading.Thread(target=lambda: result.append(companion.link.pair()))
@@ -262,6 +264,40 @@ def test_the_qr_image_is_the_codes_modules_in_black_and_white(app: Any) -> None:
 
 
 # -- Layout and lifetime -------------------------------------------------------------------------
+
+
+# Unicode line breaking never breaks between a hyphen and a digit ("-5"), so in
+# "WWWW-2WWW-2WWW-…" every group sticks to the last: a random code like that once
+# overflowed the window at large text on Windows CI. The window groups with spaces.
+WORST_CODE_SECRET = base64.b32decode("WWWW" + "2WWW" * 7)
+
+
+@pytest.mark.parametrize("text", [2.0, "windows-2.4x"])
+def test_the_typed_code_wraps_between_groups(
+    app: Any, companion: Companion, text: float | str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = secrets.token_bytes  # the offer's secret comes from secrets.token_bytes(20)
+    monkeypatch.setattr(
+        secrets,
+        "token_bytes",
+        lambda n=32: WORST_CODE_SECRET if n == len(WORST_CODE_SECRET) else real(n),
+    )
+    original = app.font()
+    app.setFont(qt_layout.sized_font(original, text))
+    try:
+        pairing = PairingWindow(None, companion.hooks())
+        pairing.show()
+        offer = companion.service.status().offer
+        assert offer is not None
+        assert offer.secret == WORST_CODE_SECRET
+        pairing.dialog.resize(pairing.dialog.minimumWidth(), 400)
+        app.processEvents()
+        assert qt_layout.clipped(pairing.scroll_area) == []
+        assert "WWWW 2WWW 2WWW" in pairing._manual.text()
+        pairing.close()
+        qt_layout.settle(app)
+    finally:
+        app.setFont(original)
 
 
 @pytest.mark.parametrize("text", [1.0, 2.0, "windows-2.4x"])

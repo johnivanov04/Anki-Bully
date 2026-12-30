@@ -30,6 +30,14 @@ tagged or uploaded; `main` stays 0.3.0. No new features.
 - Final App Store text, entitlement request, TestFlight plan (gate V1–V3:
   reminders, Stop, breaks), privacy policy and support pages for the beta scope.
 
+### Fixed
+
+- The pairing window's typed code could run past the window's edge at large
+  text sizes: text never breaks between a hyphen and a digit, so a random code
+  like `WXYZ-2ABC-3DEF-…` formed one long unbreakable run (found by Windows CI).
+  The code is now shown in groups separated by spaces; the phone accepts either.
+- The pairing window names the Card Bully iPhone app.
+
 ## Unreleased: Phase 8A, iPhone release preparation (branch `feature/mobile-companion`)
 
 Preparation only: nothing submitted to Apple, uploaded, published or renamed.

@@ -529,7 +529,10 @@ class SettingsWindow:
         body.addWidget(self._companion_status)
         body.addWidget(self._note(CAPABILITIES))
         self._pair = WrapPushButton("Pair p&hone…")
-        self._tip(self._pair, "Shows a QR code and a typed code for the phone app (2 minutes).")
+        self._tip(
+            self._pair,
+            "Shows a QR code and a typed code for the Card Bully iPhone app (2 minutes).",
+        )
         self._pair.clicked.connect(self._open_pairing)
         self._unpair = WrapPushButton("U&npair")
         self._tip(self._unpair, "Forgets the phone and deletes its key from this computer.")

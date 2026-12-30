@@ -94,7 +94,7 @@ class PairingWindow:
         outer.setSpacing(SPACING)
         content, layout = page()
         self._intro = self._label(
-            "In the Anki Bully phone app, choose Pair and scan this code. Both "
+            "In the Card Bully app on your iPhone, choose Pair and scan this code. Both "
             "devices must be on the same Wi-Fi.",
         )
         layout.addWidget(self._intro)
@@ -102,7 +102,7 @@ class PairingWindow:
         self._qr = QLabel()
         self._qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._qr.setAccessibleName("Pairing QR code")
-        set_tip(self._qr, "Scan with the Anki Bully phone app, or type the code below instead.")
+        set_tip(self._qr, "Scan with the Card Bully iPhone app, or type the code below instead.")
         layout.addWidget(self._qr)
 
         self._manual = self._label("")
@@ -215,9 +215,11 @@ class PairingWindow:
             if uri != self._shown_uri:
                 self._shown_uri = uri
                 self._qr.setPixmap(QPixmap.fromImage(qr_image(uri)))
-                self._manual.setText(
-                    f"Or type: {status.offer.manual_code()}\nAddress: {status.address or '?'}"
-                )
+                # Groups separated by spaces, not hyphens: text never breaks between a
+                # hyphen and a digit, so "WXYZ-2ABC-3DEF…" could run past the window's
+                # edge at large text. Both parsers accept either.
+                code = status.offer.manual_code().replace("-", " ")
+                self._manual.setText(f"Or type: {code}\nAddress: {status.address or '?'}")
             self._countdown.setText(f"Expires in {int(status.offer_remaining)} s.")
             self._result.setText("")
         elif pairing is PairingState.CONFIRM:
