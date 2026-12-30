@@ -1,9 +1,67 @@
-# iPhone companion: release readiness and TestFlight plan
+# Card Bully (iPhone companion): release readiness and TestFlight plan
 
 Status on 29 December 2026, after Phase 7 (implementation) and Phase 7.1
 (physical-device acceptance, stopped early at the owner's request). Branch
 `feature/mobile-companion` at `ff8e731`; `main` unchanged (`c6aa271`).
 Nothing has been submitted to Apple, uploaded or published.
+
+## 0. Phase 8B update: the Card Bully 0.4.0 beta (29 December 2026)
+
+**Verdict: ready for the owner's Apple steps, not for testers.** Everything that
+can be done without Apple and without a device is done. Before an internal
+verifier can install it: Family Controls (Distribution) on both identifiers, the App
+Store Connect record and a distribution certificate. Before any external tester:
+the verifier's checks V1–V3 ([release/TESTFLIGHT.md](release/TESTFLIGHT.md) §4).
+
+**Reduced scope.** The beta is accountability only: strict focus (app blocking) is
+compiled out because its clean-up was never verified on a device with this app.
+It isn't hidden behind a button: the controller, the scheduler and the shield
+store each refuse to block, and only clean-up of a block left by an earlier build
+can run (Stop, the schedule's end, reconciliation; unit-tested). So the device
+gate shrinks from V1–V7 to V1–V3: reminders, Stop and breaks.
+
+| Item | State |
+|---|---|
+| Public name **Card Bully**: App Store, US trademarks (USPTO), web checked; no conflict | Done ([release/NAMING.md](release/NAMING.md)); App Store Connect confirms availability when the record is created |
+| Display name, in-app text, `site/`, App Store text, add-on settings text | Card Bully (add-on stays Anki Bully; identifiers, targets, protocol unchanged) |
+| Icon: concept A, "The Glare" | In the asset catalogue; `archive.sh` refuses an archive without it |
+| Strict focus off, clean-up kept | Done; 7 new unit tests; a build with it on still compiles |
+| `ITSAppUsesNonExemptEncryption = NO` | Done; evidence in [release/APP-STORE.md](release/APP-STORE.md) §4; `archive.sh` checks it |
+| Entitlement request, final text for the beta | [ENTITLEMENT-REQUEST.md](ENTITLEMENT-REQUEST.md); not submitted |
+| Identifier check after approval | Automatic: `archive.sh <n> --export` fails unless both distribution profiles grant Family Controls |
+| Privacy policy, support and landing pages | Final in `site/`; links checked; not published |
+| Versions | Add-on 0.4.0b1 (this branch; `main` stays 0.3.0), iPhone 0.4.0 |
+| Desktop tester package | `dist/anki_bully-0.4.0b1.ankiaddon`, 41 files, reproducible; companion included; no iPhone code, tools, user data or recordings; system voice |
+| Protocol compatibility | The app's client code against the 0.4.0b1 add-on's listener (interop checks) |
+
+Still not verified on a real iPhone: reminders, Stop, breaks, long sessions,
+VoiceOver, and the beta's clean-up of an old block. They stay "not performed" in
+the README.
+
+## 0a. Phase 8A update (29 December 2026; superseded by §0 where they differ)
+
+Release preparation done without new features or device testing. The §1 verdict
+stands: **not ready for TestFlight**, because the entitlement, the name, the icon
+choice and independent device verification are still open. Prepared since §1–§7:
+
+| Item | Where | State |
+|---|---|---|
+| Entitlement request: identifiers, form answers, submission steps | [ENTITLEMENT-REQUEST.md](ENTITLEMENT-REQUEST.md) | Ready; not submitted |
+| Name research ("Bully for Anki"), fallback, disclaimer, draft note to Ankitects | [release/NAMING.md](release/NAMING.md) | Owner decides |
+| Three icon concepts, one-step asset script | `branding/` | Owner picks |
+| Privacy policy, support and landing pages | `site/` | Ready; not published |
+| App Store text, keywords, category, age rating, App Privacy, export compliance, review notes | [release/APP-STORE.md](release/APP-STORE.md) | Ready; nothing entered |
+| Reproducible archive (measured: identical unsigned executables), export options | `archive.sh`, `ExportOptions.plist` | Works with development signing |
+| Limited-beta plan, verification gate V1–V7, strict-focus fallback | [release/TESTFLIGHT.md](release/TESTFLIGHT.md) | Plan |
+| Accessibility audit, every screen, light/dark × default/largest text | `UITests/`, `Tools/audit.sh` | Passes (Simulator) |
+| 6.9-inch screenshots, light and dark | `Tools/screenshots.sh` | Generated (`build/screenshots/`) |
+| Desktop tester package contents | `tests/test_packaging.py` | Verified and tested |
+| "Independent, unofficial" statement in the app's About section | `App/SettingsView.swift` | Added (text only) |
+
+Still not verified on a real iPhone (unchanged): reminders, Stop, break handling,
+blocking cleanup, long sessions, VoiceOver. §4's R1–R3 are now the gate V1–V7 in
+TESTFLIGHT.md, to be run by someone other than the owner before anyone else gets
+a build.
 
 ## 1. Verdict
 

@@ -100,6 +100,7 @@ public final class DeviceActivityScheduler: ActivityScheduling {
     }
 
     public func startBlock(from start: Date, minutes: Int) throws {
+        guard Features.strictFocus else { throw BlockingUnavailable() }
         // No events: the schedule exists so that its end lifts the block, even if this
         // app never runs again (measured in 6B.1, including across a phone restart).
         try center.startMonitoring(.block, during: Self.schedule(start, minutes), events: [:])
@@ -145,6 +146,9 @@ public final class ManagedShields: Shielding {
     }
 
     public func raise(_ selection: FamilyActivitySelection) {
+        // A second guard below the controller: a build without strict focus never writes
+        // shields, whatever calls this. Lifting them (`lift`) is always allowed.
+        guard Features.strictFocus else { return }
         store.shield.applications = selection.applicationTokens.isEmpty ? nil : selection.applicationTokens
         store.shield.applicationCategories =
             selection.categoryTokens.isEmpty ? nil : .specific(selection.categoryTokens)
@@ -157,6 +161,9 @@ public final class ManagedShields: Shielding {
         store.clearAllSettings()
     }
 }
+
+/// Thrown when a build without strict focus is asked to schedule a block.
+public struct BlockingUnavailable: Error {}
 
 extension FamilyActivitySelection {
     public var isEmptySelection: Bool {

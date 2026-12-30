@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Concept A, "The Glare": a flashcard giving you side-eye. Original artwork. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#F0441F"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F3EEE6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="rotate(-6 512 540)">
+    <rect x="182" y="262" width="660" height="520" rx="56" fill="#000" opacity="0.18" transform="translate(14 22)"/>
+    <rect x="182" y="262" width="660" height="520" rx="56" fill="url(#card)"/>
+    <!-- ruled lines of an index card -->
+    <rect x="182" y="350" width="660" height="10" fill="#F26B5B" opacity="0.55"/>
+    <rect x="232" y="640" width="560" height="8" rx="4" fill="#9CC3E6" opacity="0.6"/>
+    <rect x="232" y="700" width="420" height="8" rx="4" fill="#9CC3E6" opacity="0.6"/>
+    <!-- eyes: whites, pupils looking right (at your phone) -->
+    <ellipse cx="392" cy="500" rx="88" ry="70" fill="#FFFFFF" stroke="#1E1B2E" stroke-width="14"/>
+    <ellipse cx="632" cy="500" rx="88" ry="70" fill="#FFFFFF" stroke="#1E1B2E" stroke-width="14"/>
+    <circle cx="438" cy="512" r="34" fill="#1E1B2E"/>
+    <circle cx="678" cy="512" r="34" fill="#1E1B2E"/>
+    <circle cx="450" cy="500" r="9" fill="#FFFFFF"/>
+    <circle cx="690" cy="500" r="9" fill="#FFFFFF"/>
+    <!-- heavy eyelids cut the top of the eyes: suspicious -->
+    <path d="M296 470 Q392 446 488 470 L488 420 L296 420 Z" fill="url(#card)"/>
+    <path d="M536 470 Q632 446 728 470 L728 420 L536 420 Z" fill="url(#card)"/>
+    <path d="M300 472 Q392 448 484 472" fill="none" stroke="#1E1B2E" stroke-width="14" stroke-linecap="round"/>
+    <path d="M540 472 Q632 448 724 472" fill="none" stroke="#1E1B2E" stroke-width="14" stroke-linecap="round"/>
+    <!-- furrowed brows -->
+    <path d="M290 392 L486 436" stroke="#1E1B2E" stroke-width="36" stroke-linecap="round"/>
+    <path d="M734 392 L538 436" stroke="#1E1B2E" stroke-width="36" stroke-linecap="round"/>
+  </g>
+</svg>

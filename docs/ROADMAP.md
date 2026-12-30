@@ -30,8 +30,8 @@ is still open.
 | 4 | Settings interface (4.1: layout polish) | ✅ v0.2.0 |
 | 5 | Local focus analytics and remembered timings (5.1: finalization) | ✅ v0.3.0 |
 | 6 | Mobile communication | 6A–6B.1 research and spikes done; 6C desktop integration done on the mobile branch (macOS checked by hand) |
-| 7 | iPhone companion app (7.1: physical-device reliability) | 7 built on the mobile branch, in review; 7.1 next |
-| 8 | TestFlight and App Store preparation | planned |
+| 7 | iPhone companion app (7.1: physical-device reliability) | ✅ on the mobile branch; 7.1 partly checked by hand (rest not performed) |
+| 8 | TestFlight and App Store preparation | 8A–8B prepared (Card Bully 0.4.0 + add-on 0.4.0b1); waiting on Apple's entitlement and an independent device check |
 | 9 | Public release | in progress (v0.3.0 desktop beta ready to publish) |
 
 **Roadmap change (December 2026):** the iPhone comes first. Android is
@@ -238,24 +238,31 @@ on `feature/mobile-companion`. See [MOBILE.md](MOBILE.md) §16 and
   "stopped" signal, nothing queued.
 - **Strict focus (optional):** blocks the chosen apps on the phone for a
   chosen time; Stop lifts it at once. The desktop can't start, extend or
-  lift it.
+  lift it. **Compiled out of the 0.4.0 beta** (Phase 8B): its clean-up
+  wasn't verified on a device; clearing a leftover block stays.
 - Tested with unit tests on the Simulator and against the production
-  desktop code; not yet on a physical iPhone, and device builds wait for
-  your signing approval.
+  desktop code.
 
-### Phase 7.1: Physical-device reliability (next)
+### Phase 7.1: Physical-device reliability (partly done)
 
 The checklist in [mobile/ios/README.md](../mobile/ios/README.md): pairing,
 threshold delivery with the app closed, breaks, session changes, Stop,
 schedule expiry, block clean-up after restarts, revocation and deletion,
-over sessions of 30–120 minutes.
+over sessions of 30–120 minutes. Done on the owner's iPhone: pairing,
+authorization, the app picker and unpairing; the rest is "not performed"
+(results in the iOS README).
 
 ## Phase 8: TestFlight and App Store preparation
 
-- Family Controls **distribution** entitlement for the app and its extension
-  (Apple review), permanent bundle identifiers, App Store privacy labels,
-  review notes and a TestFlight beta.
-- Final privacy review of the bounded iPhone monitoring contract.
+- **8A (prepared):** entitlement request, App Store text and compliance
+  answers, privacy policy and support pages (`site/`), reproducible archive,
+  accessibility audit, TestFlight plan with a verification gate.
+- **8B (prepared):** public name **Card Bully**, icon, strict focus off for the
+  beta, `ITSAppUsesNonExemptEncryption = NO`, add-on 0.4.0b1 for testers.
+- Waiting on: Family Controls (Distribution) for the app and its extension
+  (Apple review), the App Store Connect record, publishing `site/`, and an
+  independent physical-device check of reminders before external testers
+  ([TESTFLIGHT.md](../mobile/ios/release/TESTFLIGHT.md) §4).
 
 Android: deferred indefinitely (the 6B spikes and the desktop's Android
 support remain for a later decision).

@@ -9,7 +9,7 @@ struct WelcomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("Anki Bully Companion")
+                Text("Card Bully")
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text("Keeps your phone honest while you review in Anki on your computer.")
@@ -76,7 +76,11 @@ struct HomeView: View {
                 screenTimeSection
                 appsSection
                 monitoringSection
-                blockingSection.id("blocking")
+                // Strict focus is off in this build: the section appears only to show and
+                // stop a block left by an earlier build.
+                if Features.strictFocus || model.block != nil {
+                    blockingSection.id("blocking")
+                }
             }
             .onAppear {
                 // Debug demo scenes only (screenshots): open the part being shown.
@@ -87,7 +91,7 @@ struct HomeView: View {
                 }
             }
         }
-        .navigationTitle("Anki Bully")
+        .navigationTitle("Card Bully")
         .toolbar {
             Button {
                 showSettings = true
@@ -123,7 +127,7 @@ struct HomeView: View {
             Text("Anki on your computer")
         } footer: {
             if model.desktop == .notReviewing {
-                Text("Anki Bully listens for this iPhone only while you review, on the same Wi-Fi.")
+                Text("The Anki Bully add-on listens for this iPhone only while you review, on the same Wi-Fi.")
             }
         }
     }
@@ -147,7 +151,9 @@ struct HomeView: View {
             Text("Screen Time")
         } footer: {
             if model.authorization != .approved {
-                Text("Needed to count use of the apps you choose, and to block them if you ask. You confirm with Face ID or your passcode.")
+                Text(Features.strictFocus
+                     ? "Needed to count use of the apps you choose, and to block them if you ask. You confirm with Face ID or your passcode."
+                     : "Needed to count use of the apps you choose. You confirm with Face ID or your passcode.")
             }
         }
     }
@@ -197,15 +203,19 @@ struct HomeView: View {
             if let block = model.block {
                 RunningRow(title: "Blocking your chosen apps", ends: block.ends)
                 Button("Stop blocking", role: .destructive) { model.stopBlock() }
-            } else {
+            } else if Features.strictFocus {
                 DurationPicker(minutes: $model.blockMinutes)
                 Button("Block chosen apps…") { confirmBlock = true }
                     .disabled(model.summary.isEmpty || model.authorization != .approved)
             }
         } header: {
-            Text("Strict focus (optional)")
+            Text(Features.strictFocus ? "Strict focus (optional)" : "Blocking")
         } footer: {
-            Text("Only you can start this, on this iPhone. It ends by itself at the end time, and Stop ends it at once. Anki can't start, extend or end it.")
+            if Features.strictFocus {
+                Text("Only you can start this, on this iPhone. It ends by itself at the end time, and Stop ends it at once. Anki can't start, extend or end it.")
+            } else {
+                Text("Left by an earlier test version. This version doesn't block apps: Stop ends it now, and it also ends by itself at the end time.")
+            }
         }
     }
 }

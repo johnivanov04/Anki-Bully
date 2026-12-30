@@ -77,13 +77,14 @@ here are picked up by an open settings window.
   when an iPhone reports app use this session.
   Example: `{"inactivity": ["Eyes on the card."], "focus_loss": [], "any": [], "phone": []}`
 
-*Phone companion (off by default; in development, no phone app is released yet)*
+*Phone companion (off by default; beta, for the Card Bully iPhone app)*
 
-- `mobile_companion` (`true`/`false`, default `false`): let one paired phone
-  with the Anki Bully app report distracting app use during reviews, over your
-  local network only (no cloud, no account). An Android phone reports when you
-  open and stop using apps you picked on it; an iPhone reports only when those
-  apps reach a total time this session. No app names, websites or content are
+- `mobile_companion` (`true`/`false`, default `false`): let one paired iPhone
+  with the Card Bully app report distracting app use during reviews, over your
+  local network only (no cloud, no account). The iPhone reports only when the
+  apps you picked on it reach a total time this session (the add-on also
+  understands an Android phone's reports, but there's no Android app). No app
+  names, websites or content are
   sent. While it's on, Anki listens for the phone only while you review or
   pair; when it's `false`, nothing listens. Pair in Settings → Detection.
 - `mobile_companion_port` (whole number from 1024 to 65535, default `47800`):

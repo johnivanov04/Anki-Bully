@@ -10,6 +10,9 @@ webcam, no account, no subscription.
 > Windows and Linux are covered by automated tests only (see
 > [Platform compatibility](#platform-compatibility)). See the
 > [changelog](CHANGELOG.md) and the [roadmap](docs/ROADMAP.md).
+> 0.4.0b1 (branch `feature/mobile-companion`, not published) adds the
+> phone companion for **Card Bully**, the iPhone app, for a limited
+> TestFlight beta.
 
 ## Features
 
@@ -31,9 +34,9 @@ webcam, no account, no subscription.
 - **Settings window** with previews (Tools → Anki Bully → Settings…). No JSON
   editing needed.
 
-What it doesn't do: it doesn't watch you, doesn't detect your phone (a phone
-companion app is planned; the add-on's side of it is in development and off
-by default), and can't tell whether
+What it doesn't do: it doesn't watch you, doesn't detect your phone on its
+own (an optional phone companion, off by default, works with the Card Bully
+iPhone app, in limited beta from 0.4.0b1), and can't tell whether
 you were really paying attention. See [Known limitations](#known-limitations).
 
 ## Installation
@@ -125,8 +128,8 @@ Anki Bully runs entirely on your computer.
 - **Never:** camera, microphone, screen capture, keystroke logging, or
   tracking which apps or websites you use.
 - **No network** requests, no cloud services, no telemetry, no account.
-  The one exception is the optional phone companion (off by default, still
-  in development; no phone app is available yet): when you turn it on, it
+  The one exception is the optional phone companion (off by default; for
+  the Card Bully iPhone app, in limited beta): when you turn it on, it
   accepts connections only from your paired phone on your local network,
   and only while you review or pair.
 - **No flashcard content:** card and note content, deck names and card IDs

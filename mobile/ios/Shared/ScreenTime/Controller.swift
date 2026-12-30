@@ -20,6 +20,7 @@ public enum StartError: Error, Equatable {
     case onBreak
     case desktop(DesktopError)
     case scheduling  // iOS refused the schedule
+    case blockingUnavailable  // strict focus isn't in this build (Features.strictFocus)
 }
 
 public final class CompanionController {
@@ -29,17 +30,22 @@ public final class CompanionController {
     let scheduler: ActivityScheduling
     let shields: Shielding
     let now: () -> Date
+    /// Whether this controller may start a block (`Features.strictFocus` in the app; tests
+    /// set it). Stopping and clearing blocks never depends on it.
+    let allowsBlocking: Bool
     /// Whether a selection names nothing (a seam for tests: real selections hold opaque
     /// tokens that only the system picker can create).
     var isEmpty: (FamilyActivitySelection) -> Bool = { $0.isEmptySelection }
 
     public init(credentials: CredentialStoring, state: StateStoring, client: DesktopClient,
-                scheduler: ActivityScheduling, shields: Shielding, now: @escaping () -> Date = Date.init) {
+                scheduler: ActivityScheduling, shields: Shielding, allowsBlocking: Bool = Features.strictFocus,
+                now: @escaping () -> Date = Date.init) {
         self.credentials = credentials
         self.state = state
         self.client = client
         self.scheduler = scheduler
         self.shields = shields
+        self.allowsBlocking = allowsBlocking
         self.now = now
     }
 
@@ -112,6 +118,10 @@ public final class CompanionController {
 
     @discardableResult
     public func startBlock(minutes: Int, selection: FamilyActivitySelection, authorized: Bool) throws -> BlockState {
+        guard allowsBlocking else {
+            Log.event(.blockStartFailed)
+            throw StartError.blockingUnavailable
+        }
         guard Schedule.durations.contains(minutes) else { throw StartError.scheduling }
         guard authorized else { throw StartError.notAuthorized }
         guard !isEmpty(selection) else { throw StartError.noSelection }

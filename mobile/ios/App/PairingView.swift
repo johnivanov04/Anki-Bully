@@ -67,7 +67,7 @@ struct PairingView: View {
 
     private var instructions: some View {
         Section {
-            Text("On your computer, open Anki, then **Tools → Anki Bully → Settings… → Detection**. Turn on **Phone companion** and choose **Pair phone…**")
+            Text("On your computer, open Anki, then **Tools → Anki Bully → Settings… → Detection**. Turn on **Use a paired phone** and choose **Save**, then open Settings again and choose **Pair phone…**")
         } header: {
             Text("On your computer")
         }
@@ -139,7 +139,7 @@ enum PairingText {
         case .refused: return String(localized: "Anki isn't waiting for a phone at that address. Choose Pair phone… in Anki again.")
         case .notAccepted: return String(localized: "Anki didn't accept the code. It works once, for 2 minutes: choose Pair phone… again.")
         case .cancelled: return String(localized: "Pairing didn't finish. The codes may not have matched, or the pairing window closed.")
-        case .localNetwork: return String(localized: "This iPhone can't use the local network. Check Wi-Fi, and allow Local Network access for Anki Bully in Settings → Privacy & Security → Local Network.")
+        case .localNetwork: return String(localized: "This iPhone can't use the local network. Check Wi-Fi, and allow Local Network access for Card Bully in Settings → Privacy & Security → Local Network.")
         case .unreachable: return String(localized: "Anki can't be reached. Check that your iPhone and computer are on the same Wi-Fi.")
         case .couldNotSave: return String(localized: "The key couldn't be saved in the Keychain, so nothing was paired.")
         }

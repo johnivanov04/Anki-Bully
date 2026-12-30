@@ -1,7 +1,9 @@
 # Family Controls (Distribution) entitlement: request draft
 
 > **Superseded** by [`mobile/ios/ENTITLEMENT-REQUEST.md`](../../ios/ENTITLEMENT-REQUEST.md)
-> (Phase 7, matching the app as built). Kept as the 6B.1 record.
+> (Phase 8A: the app as built, its permanent identifiers and the form answers). Kept
+> as the 6B.1 record; the ShieldConfiguration and ShieldAction extensions below were
+> never built.
 
 Phase 6B.1 preparation. **Nothing has been submitted.** Submit only after reviewing
 this page; Apple's form is at

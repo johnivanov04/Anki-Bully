@@ -1,88 +1,132 @@
-# Family Controls (Distribution) entitlement: request draft
+# Family Controls (Distribution) entitlement: request package
 
-Phase 7 update of the 6B.1 draft (`mobile/spikes/apple/ENTITLEMENT-REQUEST.md`),
-matching the app as built in `mobile/ios/`. **Nothing has been submitted.** Submit
-only after review, from the developer team's Account Holder account:
-<https://developer.apple.com/contact/request/family-controls-distribution>.
+Final for **Card Bully 0.4.0** (Phase 8B), matching the app as built in `mobile/ios/`
+with its permanent identifiers. Updates the Phase 8A version, the Phase 7 draft and
+the 6B.1 draft (`mobile/spikes/apple/ENTITLEMENT-REQUEST.md`). **Nothing has been
+submitted.**
+Submit only after the owner confirms, from the developer team's **Account Holder**
+account: <https://developer.apple.com/contact/request/family-controls-distribution>.
 
 Development builds use **Family Controls (Development)**, which Xcode adds by itself
-when it signs for a registered device. TestFlight and the App Store need
-**Family Controls (Distribution)**, which Apple grants on request (Phase 8).
+when it signs for a registered device; that's what Phase 7.1 used. TestFlight and the
+App Store need **Family Controls (Distribution)**, which Apple grants on request.
+Without it on **both** identifiers, a distribution build either fails to sign or, as
+developers report on Apple's forums, the extension doesn't receive its callbacks
+outside Xcode, so reminders would silently stop working.
 
-## Identifiers
-
-`<prefix>` is the permanent reverse-DNS prefix (still to be chosen: a domain the
-project controls, or one tied to the developer account). Development builds use the
-placeholder `dev.ankibully`; set `ANKIBULLY_BUNDLE_PREFIX` to switch every identifier
-below at once.
+## 1. Identifiers (registered during Phase 7.1)
 
 | Identifier | Type | Family Controls | Why |
 |---|---|---|---|
-| `<prefix>.companion` | App | Yes | Asks for individual authorization, shows the app picker, starts and stops schedules, raises shields in strict focus. |
-| `<prefix>.companion.monitor` | DeviceActivityMonitor extension | Yes | Receives the cumulative-usage thresholds and the schedules' ends: reports to Anki on the user's computer, lifts shields at the end of a block. |
-| `group.<prefix>.companion` | App Group | — | One small file shared by the app and the extension: message numbering, the running schedule's end and session token, the block's end. No key, address, app selection or history. |
-| `$(AppIdentifierPrefix)<prefix>.companion.shared` | Keychain access group | — | The paired device key and the computer's local address, readable by the app and the extension only, on this device only. |
+| `com.johnivanov.ankibully.companion` | App | **Yes** | Asks for individual authorization (`AuthorizationCenter.requestAuthorization(for: .individual)`), shows `FamilyActivityPicker`, starts and stops `DeviceActivity` schedules. In 0.4.0 its only `ManagedSettingsStore` call clears its own named store (clean-up); strict focus is compiled out. |
+| `com.johnivanov.ankibully.companion.monitor` | DeviceActivityMonitor extension | **Yes** | Receives the cumulative-usage threshold events and reports them to the user's own computer; at a schedule's end, clears the app's own named store if anything is left in it. |
+| `group.com.johnivanov.ankibully.companion` | App Group | — | One small state file shared by the app and the extension. |
+| `<team>.com.johnivanov.ankibully.companion.shared` | Keychain access group | — | The pairing key and the computer's local address. |
 
-Not in Phase 7 (would need adding to a request later): ShieldConfiguration and
-ShieldAction extensions (a custom "Restricted" screen), a DeviceActivityReport
-extension. Not needed: Network Extension, background modes, `.child` authorization.
+There are no other extensions: no ShieldConfiguration, ShieldAction or
+DeviceActivityReport extension (the 6B.1 draft listed two as "planned"; they were
+not built). If any is added later, it needs its own request.
 
-After approval, check in Certificates, Identifiers & Profiles that **both** the app
-and the extension identifier offer "Family Controls (Distribution)". Apple's guidance
-on whether each extension needs its own request has varied; if the extension's
-identifier doesn't offer it, submit the form again for that identifier.
+## 2. How to submit (owner's steps, about 15 minutes)
 
-## Draft answers
+Apple's form has changed over time. Older forms took one bundle ID per submission
+(submit once for the app, once for the extension, same App Apple ID); developers
+report a 2026 account-level form without a bundle ID field. Follow whichever you see:
 
-Describe only what exists. The app is not released.
+1. Sign in at <https://developer.apple.com/account> as the **Account Holder**.
+2. **If the form asks for an App Apple ID** (a number App Store Connect assigns),
+   create the app record first: App Store Connect → Apps → + → New App → iOS, name
+   **Card Bully**, primary language English (U.S.), bundle ID
+   `com.johnivanov.ankibully.companion`, SKU `ankibully-companion-ios`. Copy the
+   Apple ID from App Information. Creating the record reserves the name; it
+   doesn't submit or publish anything.
+3. Open <https://developer.apple.com/contact/request/family-controls-distribution>.
+4. Paste the answers from §3, adapting each to the exact questions shown. Describe
+   only what exists.
+5. If the form has a bundle ID field: submit once with
+   `com.johnivanov.ankibully.companion`, then **again** with
+   `com.johnivanov.ankibully.companion.monitor` (same answers, plus the paragraph for
+   the extension in §3).
+6. Keep a PDF or screenshot of what you submitted, with the date, somewhere private
+   (not in this repository).
+7. **Check the result.** Apple usually answers by email; reported waits range from
+   days to several weeks. Certificates, Identifiers & Profiles → Identifiers → open
+   **each** identifier → Capabilities: "Family Controls (Distribution)" must be
+   available on both. If only the app has it, submit again for the extension, or ask
+   Developer Support, giving the team ID and both bundle IDs. §4 has the automatic
+   check on a real export.
 
-**App name:** Anki Bully Companion
+## 3. Form answers
 
-**What the app is:**
-> Anki Bully is a free, open-source add-on for the Anki flashcard program on the
-> desktop that helps students stay focused during their own review sessions. Its
-> iPhone companion app lets a student voluntarily connect their own iPhone to Anki
-> Bully on their own computer, over their local Wi-Fi, for study sessions they start
-> on the iPhone.
+Final text: paste as is. Replace only `<privacy policy URL>` with
+`https://johnivanov04.github.io/Anki-Bully/privacy/` once `site/` is published (or
+publish first; see `release/TESTFLIGHT.md` §7).
 
-**How it uses Family Controls, DeviceActivity and ManagedSettings:**
-> The app requests individual authorization
-> (`AuthorizationCenter.requestAuthorization(for: .individual)`) for the person
-> using the device. It is not a parental-control app and never manages another
+**App name:** `Card Bully`
+
+**Bundle IDs:** `com.johnivanov.ankibully.companion` (app);
+`com.johnivanov.ankibully.companion.monitor` (DeviceActivityMonitor extension)
+
+**Short description of the app:**
+> Card Bully is a free, open-source iPhone companion for Anki Bully, a desktop add-on
+> for the Anki flashcard program that helps students stay focused during their own
+> review sessions. A student voluntarily pairs their own iPhone with Anki Bully on
+> their own computer, over their local Wi-Fi, and starts a time-limited study session
+> on the iPhone. It is an independent project, not affiliated with Anki or Ankitects.
+
+**How the app uses Family Controls, Device Activity and Managed Settings:**
+> The app requests individual authorization for the person using the device
+> (`AuthorizationCenter.requestAuthorization(for: .individual)`). It is a
+> self-management tool, not a parental-control app, and never manages another
 > person's device.
 >
-> The user picks apps they find distracting with `FamilyActivityPicker`. The app
-> keeps only the opaque selection tokens, on the device; it never learns app names or
+> The user picks apps they find distracting with `FamilyActivityPicker`. The app keeps
+> only the opaque selection tokens, on the device. It never learns app names or
 > identifiers.
 >
-> Accountability (the default): the user starts a session on the iPhone for 15, 30,
-> 60 or 120 minutes. The app starts a `DeviceActivitySchedule` for exactly that
-> time, with cumulative-usage events at 10, 30, 60, 120 and 180 seconds of use of the
-> selection. When one is reached, the `DeviceActivityMonitor` extension sends one
-> small message to Anki Bully on the user's own computer on the same local network:
-> "the chosen apps reached N seconds of use in this session". It contains no app
-> identity and no usage history. Anki Bully then shows or speaks a reminder on the
-> computer. The session ends at its end time or when the user taps Stop; the
-> computer cannot extend it.
+> While Anki on the user's computer is in a review session, the user starts a session
+> on the iPhone for 15, 30, 60 or 120 minutes. The app starts a
+> `DeviceActivitySchedule` for exactly that time, with cumulative-usage events at 10,
+> 30, 60, 120 and 180 seconds of use of the selection (`includesPastActivity` false,
+> so earlier use doesn't count). When one is reached, the `DeviceActivityMonitor`
+> extension sends one small encrypted message directly to Anki Bully on the user's own
+> computer on the same local network: "the chosen apps reached N seconds of use in
+> this session". It contains no app identity and no usage history. Anki Bully then
+> shows or speaks a reminder on the computer. The session ends at its end time or when
+> the user taps Stop; the computer cannot start or extend it.
 >
-> Strict focus (optional): the user can block the selected apps with a
-> `ManagedSettingsStore` for a time they choose (at least 15 minutes). The block ends
-> by itself at that time (the monitor extension clears it in `intervalDidEnd`), and
-> the user can stop it at any moment in the app. The computer cannot start, extend or
-> end a block.
->
-> No data leaves the user's devices: no server, account, analytics or advertising.
-> The phone and computer talk directly, encrypted (TLS 1.2 with a pre-shared key
-> created when the user pairs them by QR code).
+> The current version does not block apps. The app uses Managed Settings only to
+> clear its own named `ManagedSettingsStore`, so that nothing set by a development
+> build stays behind. A later version may offer optional blocking of the selected
+> apps, started only by the user on the iPhone for a time they choose and lifted at
+> its end or by Stop; the computer would never be able to start or extend it.
 
-**Privacy summary:** No data collection. The selection stays on the device as opaque
-tokens; the only thing sent, to the user's own computer, is a number of seconds.
+**Why the extension needs it** (for the extension's own submission, if separate):
+> `com.johnivanov.ankibully.companion.monitor` is the app's `DeviceActivityMonitor`
+> extension. It receives `eventDidReachThreshold` for the usage thresholds described
+> above and reports them to the user's own computer; this is the app's main feature
+> and runs while the app isn't open. At the end of a schedule (`intervalDidEnd`) it
+> clears the app's own named `ManagedSettingsStore` if anything is left in it.
 
-## Before submitting (your steps)
+**Data and privacy:**
+> No data is collected by the developer or any third party: no server, account,
+> analytics, advertising or tracking. The phone and the user's own computer talk
+> directly over the local network, encrypted (TLS 1.2 with a pre-shared key created
+> when the user pairs them by QR code). The only thing sent is a number of seconds and
+> whether the phone's session is running. Privacy policy: `<privacy policy URL>`.
 
-1. Choose `<prefix>`. Register the two App IDs and the App Group in Certificates,
-   Identifiers & Profiles (or let Xcode register them when you first sign a build).
-2. Read the form's current questions and adjust the drafts above to the app as it
-   will be when Apple reviews it.
-3. Keep a copy of what you submitted and the date. Approval reportedly takes from
-   days to several weeks.
+**Who uses it:** students and other learners who use Anki on a computer and want to
+be held accountable for phone use while they review.
+
+**Distribution:** free on the App Store, TestFlight beta first. No in-app purchases,
+no ads.
+
+## 4. After approval
+
+- Xcode picks up the Distribution capability for automatic signing. Verify both
+  identifiers with a real export: `ANKIBULLY_TEAM_ID=<team> mobile/ios/archive.sh <n>
+  --export` opens the exported `.ipa` and fails unless **both** embedded distribution
+  profiles (the app's and `PlugIns/AnkiBullyMonitor.appex`'s) grant
+  `com.apple.developer.family-controls`. It uploads nothing.
+- Keep this page in step with the app: a new extension, or a new use of these
+  frameworks, may need a new request.

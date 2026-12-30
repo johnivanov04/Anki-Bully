@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Concept B, "Megaphone": the study coach shouting at your phone. Original artwork. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#23306B"/><stop offset="1" stop-color="#121735"/>
+    </linearGradient>
+    <linearGradient id="horn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD84A"/><stop offset="1" stop-color="#FFB020"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- the phone being shouted at, small and tilted away -->
+  <g transform="rotate(14 800 560)">
+    <rect x="726" y="430" width="150" height="270" rx="30" fill="#E9ECF5"/>
+    <rect x="742" y="458" width="118" height="214" rx="14" fill="#7C8BC7"/>
+    <circle cx="776" cy="540" r="9" fill="#E9ECF5"/>
+    <circle cx="826" cy="540" r="9" fill="#E9ECF5"/>
+    <path d="M776 600 Q801 582 826 600" fill="none" stroke="#E9ECF5" stroke-width="9" stroke-linecap="round"/>
+  </g>
+  <!-- sound waves -->
+  <g fill="none" stroke="#FF6B5B" stroke-width="30" stroke-linecap="round">
+    <path d="M596 410 Q646 512 596 614"/>
+    <path d="M650 350 Q724 512 650 674" opacity="0.75"/>
+  </g>
+  <!-- megaphone -->
+  <g transform="rotate(-10 380 520)">
+    <path d="M208 452 L520 330 L520 710 L208 588 Z" fill="url(#horn)"/>
+    <ellipse cx="520" cy="520" rx="44" ry="190" fill="#FFE68A"/>
+    <ellipse cx="520" cy="520" rx="22" ry="150" fill="#E59400"/>
+    <rect x="150" y="448" width="76" height="144" rx="26" fill="#FF6B5B"/>
+    <path d="M300 596 L282 720 Q280 744 304 744 L340 744 Q360 744 362 722 L376 622 Z" fill="#FF6B5B"/>
+  </g>
+</svg>

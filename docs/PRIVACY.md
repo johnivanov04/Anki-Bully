@@ -34,10 +34,13 @@ Anki profile. They're never written to your collection.
 ## Phone companion (Phase 6C, off by default)
 
 The desktop side of an optional phone companion exists on the
-`feature/mobile-companion` development branch. **No phone app is available
-yet** (Phase 7–8), so in practice nothing connects. With the setting off
-(the default), the add-on opens no network connection or listener and does
-no discovery of any kind; a test checks this.
+`feature/mobile-companion` development branch (add-on 0.4.0b1), with an
+iPhone app, **Card Bully**, in `mobile/ios/` (Phase 7; not released: prepared
+for a limited TestFlight beta in Phase 8).
+The public, plain-language privacy policy for both is `site/privacy/`
+(not published yet). With the setting off (the default), the add-on opens
+no network connection or listener and does no discovery of any kind; a
+test checks this.
 
 When you turn it on (Settings → Detection → Phone companion):
 
@@ -100,10 +103,11 @@ dependable, dependency-free keychain, so the key is a plain file:
 
 **iPhone: monitoring may outlast the session.** Phase 6B tests on a real
 iPhone showed that iOS doesn't let a suspended app receive the desktop's
-"stop" reliably. The iPhone app's monitoring will therefore be a local
-schedule *you* start on the phone, and it may keep counting usage until that
-schedule ends even if the desktop has gone away. The proposed rules for the
-future iPhone app (**a proposal for review, not approved for release**):
+"stop" reliably. The iPhone app's monitoring is therefore a local schedule
+*you* start on the phone, and it may keep counting usage until that schedule
+ends even if the desktop has gone away. The iPhone app (Phase 7) implements
+these rules; their release is subject to the physical-device checks in
+`mobile/ios/release/TESTFLIGHT.md`:
 
 - you start it on the phone, for a duration you choose, and it shows when it
   ends;
@@ -112,9 +116,14 @@ future iPhone app (**a proposal for review, not approved for release**):
 - the desktop ignores reports from an ended, paused or different session;
 - the app explains this before the first use.
 
-App blocking on the phone (a possible "strict focus" mode) would likewise be
-started, timed and stopped only on the phone. The desktop can't turn it on,
-extend it or promise to lift it. See [MOBILE.md](MOBILE.md) and
+App blocking on the phone (optional "strict focus") is **compiled out of the
+Card Bully 0.4.0 beta**; the app only clears a block an earlier development
+build left behind. If it returns, it is started, timed and stopped only on the
+phone: the desktop can't turn it on, extend it or promise to lift it, and the
+public policy is updated first. On the iPhone, the chosen apps are kept only as
+Apple's unreadable tokens; the key and the computer's address are in the
+Keychain (this device only, not synced). iOS may keep that Keychain item
+after the app is deleted; unpairing makes it useless. See [MOBILE.md](MOBILE.md) and
 [MOBILE-6B.md](MOBILE-6B.md).
 
 ## Current status (Phase 5)

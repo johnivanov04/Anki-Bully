@@ -25,14 +25,15 @@ private struct Rig {
     let controller: CompanionController
     let handler: MonitorHandler
 
-    init(paired: Bool = true) {
+    init(paired: Bool = true, allowsBlocking: Bool = true) {
         credentials = MemoryCredentialStore(
             paired ? try! DeviceCredential(device: desktop.device, key: Data(repeating: 7, count: 32),
                                            host: "192.0.2.10", port: 47800) : nil)
         let client = DesktopClient(connector: desktop, state: state)
         let clock = self.clock
         controller = CompanionController(credentials: credentials, state: state, client: client,
-                                         scheduler: scheduler, shields: shields, now: { clock.now })
+                                         scheduler: scheduler, shields: shields, allowsBlocking: allowsBlocking,
+                                         now: { clock.now })
         controller.isEmpty = { _ in false }  // stands in for a picker selection
         let reporter = ThresholdReporter(client: client, credentials: credentials, state: state, now: { clock.now })
         handler = MonitorHandler(reporter: reporter, state: state, scheduler: scheduler, shields: shields,
@@ -451,5 +452,76 @@ final class ReconcileTests: XCTestCase {
         XCTAssertNotEqual(rig.state.read().epoch, epoch)
         XCTAssertEqual(rig.state.read().seq, 0)
         XCTAssertNil(rig.state.read().monitor, "a schedule bound to the old pairing doesn't carry over")
+    }
+}
+
+/// The initial beta ships without strict focus (Features.strictFocus); a block left by an
+/// earlier build must still end.
+final class StrictFocusOffTests: XCTestCase {
+    func testThisBuildHasNoStrictFocus() {
+        XCTAssertFalse(Features.strictFocus, "strict focus is off until blocking clean-up is verified on a device")
+    }
+
+    func testTheRealControllerCannotStartABlock() {
+        let rig = Rig(allowsBlocking: Features.strictFocus)
+        XCTAssertThrowsError(try rig.controller.startBlock(minutes: 15, selection: rig.selection, authorized: true)) {
+            XCTAssertEqual($0 as? StartError, .blockingUnavailable)
+        }
+        XCTAssertFalse(rig.shields.isUp)
+        XCTAssertFalse(rig.scheduler.scheduled.contains(.block))
+        XCTAssertNil(rig.state.read().block)
+    }
+
+    func testTheRealSchedulerAndShieldsRefuseToBlock() {
+        XCTAssertThrowsError(try DeviceActivityScheduler().startBlock(from: Date(), minutes: 15)) {
+            XCTAssertTrue($0 is BlockingUnavailable)
+        }
+    }
+
+    /// An earlier build's block: recorded in the App Group, scheduled, shields up.
+    private func upgradedRig() -> Rig {
+        let rig = Rig(allowsBlocking: false)
+        let started = rig.clock.now.addingTimeInterval(-5 * 60)
+        rig.state.update { $0.block = BlockState(started: started, ends: started.addingTimeInterval(60 * 60)) }
+        rig.scheduler.scheduled.insert(.block)
+        rig.shields.forceUp()
+        return rig
+    }
+
+    func testStopStillEndsABlockFromAnEarlierBuild() {
+        let rig = upgradedRig()
+        XCTAssertTrue(rig.controller.reconcile(authorized: true).nothing, "a running block is left to Stop or its end")
+        rig.controller.stopBlock()
+        XCTAssertFalse(rig.shields.isUp)
+        XCTAssertFalse(rig.scheduler.scheduled.contains(.block))
+        XCTAssertNil(rig.state.read().block)
+    }
+
+    func testABlockFromAnEarlierBuildStillEndsOnSchedule() {
+        let rig = upgradedRig()
+        rig.clock.advance(55 * 60 + 2)
+        rig.handler.intervalDidEnd(.block)
+        XCTAssertFalse(rig.shields.isUp)
+        XCTAssertNil(rig.state.read().block)
+    }
+
+    func testAnExpiredOrUnauthorizedBlockFromAnEarlierBuildIsCleared() {
+        let expired = upgradedRig()
+        expired.clock.advance(60 * 60)
+        XCTAssertTrue(expired.controller.reconcile(authorized: true).clearBlock)
+        XCTAssertFalse(expired.shields.isUp)
+        XCTAssertNil(expired.state.read().block)
+
+        let revoked = upgradedRig()
+        revoked.controller.reconcile(authorized: false)
+        XCTAssertFalse(revoked.shields.isUp)
+        XCTAssertNil(revoked.state.read().block)
+    }
+
+    func testLeftoverShieldsWithNoRecordAreLifted() {
+        let rig = Rig(allowsBlocking: false)
+        rig.shields.forceUp()
+        rig.controller.reconcile(authorized: true)
+        XCTAssertFalse(rig.shields.isUp)
     }
 }

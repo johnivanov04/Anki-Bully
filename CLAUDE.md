@@ -9,7 +9,8 @@ that nudges users back to focus during reviews. Future companion mobile apps
 will live under `mobile/`. Read `docs/ARCHITECTURE.md` and `docs/PRIVACY.md`
 before making design changes.
 
-Current version: **0.3.0** (see `CHANGELOG.md`), the first public desktop
+Current version: **0.3.0** on `main` (0.4.0b1 on `feature/mobile-companion`, the
+Card Bully tester build; see `CHANGELOG.md`). 0.3.0 is the first public desktop
 beta: Phases 0–5.1 plus release engineering. It's prepared but not yet
 tagged or published (`docs/RELEASE.md`). Publication is postponed for
 **Phase 5.2B, natural voice playback** (in progress, version stays 0.3.0;
@@ -29,6 +30,19 @@ asked: mobile communication and apps (6-8), public release (9). Roadmap
 (December 2026): Phase 7 is the iPhone app, 7.1 physical-device reliability,
 8 TestFlight and App Store preparation, 9 public release; Android is
 deferred indefinitely.
+**Phase 8A** (release preparation, same branch) adds `mobile/ios/release/`
+(naming, App Store text and compliance, TestFlight plan), the entitlement
+request package, `site/` (privacy policy and support pages for GitHub Pages,
+not published), icon concepts, `archive.sh` and an accessibility audit.
+**Phase 8B** (same branch) sets the beta: the iPhone app's public name is
+**Card Bully** (the add-on stays Anki Bully; identifiers, targets and the
+protocol keep their names), versions 0.4.0b1 (add-on, this branch only; `main`
+stays 0.3.0) and 0.4.0 (iPhone), and strict focus is compiled out of the iPhone
+app (`Features.strictFocus`; clean-up of an old block stays). Don't turn it back
+on without device verification of blocking clean-up and a privacy policy update.
+Nothing is submitted, uploaded or published; unperformed iPhone tests stay
+"not performed", and `mobile/ios/release/TESTFLIGHT.md` §4 gates any other
+tester on them.
 Phases 6A (research, isolated prototype) and 6B (device spikes) are on
 branch `feature/mobile-companion`: see `docs/MOBILE.md` and
 `docs/MOBILE-6B.md`. **Phase 6C** (same branch) adds the desktop side of

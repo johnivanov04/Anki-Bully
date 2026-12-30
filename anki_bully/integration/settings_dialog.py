@@ -508,7 +508,7 @@ class SettingsWindow:
         body = self._section(layout, "Phone companion")
         self._companion = WrapCheckBox("Use a paired &phone (local network)")
         companion_details = (
-            "Off by default. A phone with the Anki Bully app reports distracting app use "
+            "Off by default. A phone with the Card Bully iPhone app reports distracting app use "
             "over your local Wi-Fi, only while you review. No cloud, no account; no app "
             "names or content are sent. Anki listens for the phone only while you review "
             "or pair. " + CAPABILITIES

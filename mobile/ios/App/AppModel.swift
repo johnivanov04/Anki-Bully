@@ -300,6 +300,7 @@ final class AppModel: ObservableObject {
     }
 
     func startBlock() {
+        guard Features.strictFocus else { return }
         do {
             try env.controller.startBlock(minutes: blockMinutes, selection: selection,
                                           authorized: authorization == .approved)
@@ -337,13 +338,13 @@ final class AppModel: ObservableObject {
             switch status(for: error) {
             case .notReviewing:
                 return Notice(title: String(localized: "Anki isn't reviewing"),
-                              message: String(localized: "Anki Bully listens for this phone only while you review. Start reviewing in Anki, on the same Wi-Fi, then start here."))
+                              message: String(localized: "The Anki Bully add-on listens for this phone only while you review. Start reviewing in Anki, on the same Wi-Fi, then start here."))
             case .notAccepted:
                 return Notice(title: String(localized: "Anki doesn't recognise this iPhone"),
                               message: String(localized: "It was probably unpaired on the computer. Pair again in Settings."))
             case .localNetwork:
                 return Notice(title: String(localized: "Can't use the local network"),
-                              message: String(localized: "Check that Wi-Fi is on and that Local Network access is allowed for Anki Bully in Settings → Privacy & Security → Local Network."))
+                              message: String(localized: "Check that Wi-Fi is on and that Local Network access is allowed for Card Bully in Settings → Privacy & Security → Local Network."))
             default:
                 return Notice(title: String(localized: "Anki can't be reached"),
                               message: String(localized: "Check that your iPhone and computer are on the same Wi-Fi."))
@@ -351,6 +352,9 @@ final class AppModel: ObservableObject {
         case .scheduling:
             return Notice(title: String(localized: "Couldn't start"),
                           message: String(localized: "iOS didn't accept the schedule, so nothing was started."))
+        case .blockingUnavailable:
+            return Notice(title: String(localized: "Not in this version"),
+                          message: String(localized: "This version doesn't block apps."))
         }
     }
 }

@@ -30,7 +30,7 @@ body:
     attributes:
       label: Anki Bully version
       description: Tools → Add-ons shows it next to the name.
-      placeholder: "0.3.0"
+      placeholder: "0.4.0b1"
     validations:
       required: true
   - type: input

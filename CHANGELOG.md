@@ -4,6 +4,63 @@ All notable changes to Anki Bully. Versions follow
 [semantic versioning](https://semver.org/); the version is kept in sync across
 `pyproject.toml`, `anki_bully/__init__.py` and `anki_bully/manifest.json`.
 
+## 0.4.0b1, unreleased: Phase 8B, Card Bully beta preparation (branch `feature/mobile-companion`)
+
+The tester build of the add-on for the Card Bully iPhone beta. Not published,
+tagged or uploaded; `main` stays 0.3.0. No new features.
+
+### Changed
+
+- Version 0.4.0b1 (add-on) and 0.4.0 (iPhone app), so beta reports can be told
+  apart from the 0.3.0 desktop beta.
+- The iPhone app's public name is **Card Bully** (App Store name, home screen,
+  in-app text, `site/`); the add-on stays Anki Bully. Bundle identifiers,
+  targets, module names and the pairing protocol are unchanged.
+- Strict focus (app blocking) is compiled out of the iPhone beta
+  (`Shared/Core/Features.swift`): the app, the scheduler and the shield store
+  each refuse to start a block. A block left by an earlier development build can
+  still be stopped and still ends on schedule or when Screen Time access is off.
+- The iPhone app declares `ITSAppUsesNonExemptEncryption = NO` (it uses only
+  Apple's own encryption); `archive.sh` checks it, the icon and that strict focus
+  is off, and `--export` checks Family Controls in both distribution profiles.
+- App icon: concept A, "The Glare".
+- The add-on's settings and config help name the Card Bully iPhone app.
+- The phone app's pairing instructions now include saving the setting first, and
+  the support page says "Codes match" is chosen in Anki.
+- Final App Store text, entitlement request, TestFlight plan (gate V1–V3:
+  reminders, Stop, breaks), privacy policy and support pages for the beta scope.
+
+## Unreleased: Phase 8A, iPhone release preparation (branch `feature/mobile-companion`)
+
+Preparation only: nothing submitted to Apple, uploaded, published or renamed.
+No new features; the desktop add-on's behaviour is unchanged.
+
+### Added
+
+- `mobile/ios/release/`: name research (`NAMING.md`), App Store text and
+  compliance answers (`APP-STORE.md`: age rating, App Privacy, export compliance,
+  review notes), and the TestFlight plan with a verification gate before any other
+  tester (`TESTFLIGHT.md`).
+- `mobile/ios/ENTITLEMENT-REQUEST.md`: the Family Controls (Distribution) request
+  for the permanent identifiers, with form answers and submission steps.
+- `site/`: privacy policy, support and landing pages for GitHub Pages (not
+  published).
+- `mobile/ios/branding/`: three app icon concepts and `make_icon.sh`.
+- `mobile/ios/archive.sh` and `ExportOptions.plist`: a Release archive from a clean
+  build with entitlement and debug-code checks and a manifest; two archives of the
+  same commit had identical unsigned executables.
+- iPhone accessibility audit (`UITests/`, `Tools/audit.sh`) on every screen in light
+  and dark mode at default and largest text, and 6.9-inch App Store screenshots
+  (`Tools/screenshots.sh`).
+- A packaging test: the desktop package contains the phone companion and none of
+  the iPhone app, prototypes, tools or local data.
+
+### Changed
+
+- The iPhone app's About section says it's an independent, unofficial companion,
+  not affiliated with Anki or Ankitects.
+- `docs/PRIVACY.md` describes the iPhone app as built.
+
 ## Unreleased: Phase 7, iPhone companion app (branch `feature/mobile-companion`)
 
 Development only: not part of the add-on, its package or any release. The

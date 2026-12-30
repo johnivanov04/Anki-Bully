@@ -66,6 +66,7 @@ LOCAL_DATA = (
     "user_files/profiles/abc/analytics.sqlite3-shm",
     "user_files/profiles/abc/analytics.sqlite3.corrupt",
     "user_files/profiles/abc/timings.sqlite3",
+    "user_files/profiles/abc/companion.json",
     "user_files/notes.py",
     "core/__pycache__/x.cpython-312.pyc",
     ".DS_Store",
@@ -117,6 +118,30 @@ def test_the_real_package_is_complete_and_holds_no_local_data() -> None:
     assert not [f for f in files if f.startswith("user_files/") and f != "user_files/README.txt"]
     assert "meta.json" not in files
     assert not [f for f in files if f.endswith((".sqlite3", ".salt", ".corrupt", ".pyc"))]
+
+
+def test_the_phone_companion_ships_but_no_phone_app_or_tooling() -> None:
+    """Testers' desktop package (Phase 8A): the listener and pairing are in, off by
+    default with the system voice; the iPhone app, prototypes and tools are not."""
+    from tools.package_addon import package_files
+
+    files = {p.as_posix() for p in package_files()}
+    companion = {
+        "core/companion_hub.py",
+        "core/companion_pairing.py",
+        "core/companion_protocol.py",
+        "integration/companion.py",
+        "integration/companion_link.py",
+        "vendor/qrcodegen.py",
+    }
+    assert companion <= files
+    assert not [f for f in files if f.endswith((".swift", ".plist", ".yml", ".sh", ".xcprivacy"))]
+    outside = {"mobile", "tools", "tests", "docs", "voice-lab"}
+    assert not [f for f in files if f.split("/")[0] in outside]
+    assert not [f for f in files if f.startswith("voices/natural")]
+    defaults = json.loads((PACKAGE / "config.json").read_text(encoding="utf-8"))
+    assert defaults["mobile_companion"] is False
+    assert defaults["voice_type"] == "system"
 
 
 def test_local_data_is_ignored_by_git() -> None:

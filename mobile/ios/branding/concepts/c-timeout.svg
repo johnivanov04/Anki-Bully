@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Concept C, "Phone in Timeout": your phone, sulking in a dunce cap. Original artwork. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#46D39A"/><stop offset="1" stop-color="#119C74"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3B3F5C"/><stop offset="1" stop-color="#262940"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="rotate(-8 512 600)">
+    <!-- shadow -->
+    <ellipse cx="520" cy="900" rx="210" ry="34" fill="#0B5E46" opacity="0.45"/>
+    <!-- phone -->
+    <rect x="352" y="380" width="320" height="500" rx="62" fill="#F4F5FA"/>
+    <rect x="374" y="404" width="276" height="452" rx="44" fill="url(#screen)"/>
+    <rect x="466" y="420" width="92" height="22" rx="11" fill="#F4F5FA"/>
+    <!-- sulking face -->
+    <path d="M438 600 Q462 584 486 600" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round"/>
+    <path d="M538 600 Q562 584 586 600" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round"/>
+    <path d="M470 700 Q512 670 554 700" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round"/>
+    <path d="M600 560 q14 26 0 40 q-14 -14 0 -40 Z" fill="#8FD4FF"/>
+    <!-- dunce cap: a plain paper cone with a big D -->
+    <path d="M392 404 L520 96 L640 404 Z" fill="#FFF8E7"/>
+    <path d="M520 96 L640 404 L586 404 Z" fill="#EADFC6"/>
+    <path d="M486 228 L486 336 L516 336 Q562 336 562 282 Q562 228 516 228 Z M512 254 L520 254 Q536 254 536 282 Q536 310 520 310 L512 310 Z"
+          fill="#E2483A" fill-rule="evenodd"/>
+    <rect x="374" y="388" width="282" height="34" rx="17" fill="#F2E4C4"/>
+  </g>
+</svg>

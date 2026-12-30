@@ -42,7 +42,10 @@ struct SettingsView: View {
 
             Section("About") {
                 LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")
-                Text("Anki Bully is free and open source. This app has no account, no cloud service, no analytics and no ads.")
+                Text("Card Bully and the Anki Bully add-on are free and open source. This app has no account, no cloud service, no analytics and no ads.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text("Card Bully is an independent, unofficial companion for the Anki Bully desktop add-on. Not made by, affiliated with or endorsed by Anki, AnkiMobile or Ankitects. Anki is a trademark of Ankitects Pty Ltd.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -95,7 +98,11 @@ struct PrivacyView: View {
                 Text("Only after you start it on this iPhone, and only until the end time you chose. Stop ends it at once. If your computer turns off or leaves the Wi-Fi, iOS may keep counting until the end time, but nothing is sent anywhere.")
             }
             Section("Blocking") {
-                Text("Optional, started and ended only on this iPhone. It ends by itself at the end time. Anki on your computer can't start, extend or end it.")
+                if Features.strictFocus {
+                    Text("Optional, started and ended only on this iPhone. It ends by itself at the end time. Anki on your computer can't start, extend or end it.")
+                } else {
+                    Text("This version doesn't block apps. Anki on your computer can't block them either.")
+                }
             }
         }
         .navigationTitle("Privacy")
@@ -114,13 +121,13 @@ struct TroubleshootingView: View {
                 Section("Last session") { Text(ReportText.describe(end)) }
             }
             Section("Anki says this iPhone isn't reachable") {
-                Text("Anki Bully listens only while you review in Anki (not on the deck list or during a break). Both devices must be on the same Wi-Fi; guest and some school networks block devices from reaching each other.")
+                Text("The Anki Bully add-on listens only while you review in Anki (not on the deck list or during a break). Both devices must be on the same Wi-Fi; guest and some school networks block devices from reaching each other.")
             }
             Section("Nothing happens when I use my apps") {
                 Text("Check that Screen Time access is allowed, that the apps you use are among the ones you chose, and that the session is still running. Reminders arrive only while Anki is reviewing the same session you started with.")
             }
             Section("“Can't use the local network”") {
-                Text("Open Settings → Privacy & Security → Local Network and turn on Anki Bully. iOS asks only once.")
+                Text("Open Settings → Privacy & Security → Local Network and turn on Card Bully. iOS asks only once.")
             }
             Section("Anki doesn't recognise this iPhone") {
                 Text("It was unpaired on the computer, or another phone was paired. Pair again.")

@@ -1,7 +1,9 @@
-# Anki Bully Companion for iPhone (Phase 7)
+# Card Bully: the iPhone companion of Anki Bully (Phase 7; release preparation 8A–8B)
 
 A native SwiftUI app and a DeviceActivity monitor extension that pair with the
-Anki Bully add-on on your computer (protocol v1, the desktop at `530fa7e`).
+Anki Bully add-on on your computer (protocol v1; the tester build is add-on
+0.4.0b1). Public name **Card Bully**, version 0.4.0 (Phase 8B); the targets,
+bundle identifiers and code keep the `AnkiBully` names.
 Design and contract: [docs/MOBILE.md](../../docs/MOBILE.md) §16. Development only:
 nothing here is part of the add-on or its package, and it isn't distributed.
 
@@ -10,7 +12,10 @@ nothing here is part of the add-on or its package, and it isn't distributed.
   1, 2 and 3 minutes of use in total, and reminds you through its usual cooldown
   and voice. Point events only; nothing is queued.
 - **Strict focus (optional):** blocks your chosen apps for a time you pick;
-  Stop lifts it at once. Only the iPhone controls it.
+  Stop lifts it at once. Only the iPhone controls it. **Compiled out of the 0.4.0
+  beta** (`Shared/Core/Features.swift`; build with the `ANKIBULLY_STRICT_FOCUS`
+  compilation condition to include it); clearing a block left by an earlier build
+  always stays.
 
 ## Layout
 
@@ -20,11 +25,19 @@ Shared/Core/           protocol, pairing, TLS link, Keychain, shared state, rule
 Shared/ScreenTime/     FamilyControls / DeviceActivity / ManagedSettings wrappers, controller, extension handler
 App/                   SwiftUI screens, the app model; Fakes.swift (DEBUG only: demo scenes and test doubles)
 Monitor/               the DeviceActivityMonitor extension
-Resources/             privacy manifest
+Resources/             privacy manifest and the asset catalogue (app icon: concept A, "The Glare")
 Tests/                 XCTest unit tests (hosted in the app, run on the Simulator)
-Tools/                 companion-check (macOS CLI) and desktop_interop.py (against the production desktop)
-ENTITLEMENT-REQUEST.md Family Controls distribution request draft (not submitted)
+UITests/               accessibility audit of every screen (demo scenes, Simulator only)
+Tools/                 companion-check (macOS CLI), desktop_interop.py, audit.sh, screenshots.sh
+archive.sh             reproducible Release archive with checks; ExportOptions.plist for TestFlight
+branding/              icon concepts (SVG sources) and make_icon.sh
+release/               App Store and TestFlight preparation (Phases 8A–8B): NAMING, APP-STORE, TESTFLIGHT
+ENTITLEMENT-REQUEST.md Family Controls distribution request package (not submitted)
+RELEASE-READINESS.md   status, risks and the Phase 8 plan
 ```
+
+The public privacy policy and support pages are in [`site/`](../../site) at the
+repository root (not published yet).
 
 ## Build and test (no Apple account needed)
 
@@ -40,9 +53,18 @@ xcodebuild -project AnkiBully.xcodeproj -scheme AnkiBully \
 # compile for a device without signing (checks the device build only; can't be installed)
 xcodebuild -project AnkiBully.xcodeproj -scheme AnkiBully -configuration Release \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+# accessibility audit of every screen: light/dark x default/largest text
+Tools/audit.sh
+# App Store screenshots (6.9-inch) from the demo scenes: build/screenshots/
+Tools/screenshots.sh
 # protocol interop: the Swift client against the add-on's real listener, hub and pairing code
 cd ../.. && uv run -p 3.13 --no-project python mobile/ios/Tools/desktop_interop.py
 ```
+
+The audit runs Apple's `performAccessibilityAudit` (contrast, clipped text, Dynamic
+Type, hit regions, labels, traits). Findings reviewed in Phase 8A as not being
+defects are listed, with reasons, in `UITests/AccessibilityAuditTests.swift`; any
+other finding fails. It doesn't replace trying VoiceOver on a device.
 
 Screens with demo data (DEBUG builds only, nothing real behind them): launch with
 `-demo <scene>`, scene one of `welcome home monitoring blocking both pairing settings
@@ -158,7 +180,16 @@ group B; everything else is **not performed** (never assumed to pass).
 | 8–20 | Not performed | Threshold reminders, break, new session, unreachable, Stop, expiry, strict focus, revocation, deletion on this app. (Measured on the 6B.1 spike app, not on this app.) |
 | 21 | Partly passed | Anki reachable: desktop logged "monitoring unavailable (unpaired)" and deleted the key. Anki unreachable: not performed. |
 | 22 | Partly passed | Phone showed "Anki doesn't recognise this iPhone". "Monitoring can't start": not performed. |
-| 23–25 | Not performed | Long session and battery, accessibility, device log inspection. |
+| 23 | Not performed | Long session and battery. |
+| 24 | Not performed on a device | Automated part only (Phase 8A, Simulator): Apple's accessibility audit passes on every screen in light and dark mode at default and largest text, with the reviewed findings listed in `UITests/AccessibilityAuditTests.swift`. VoiceOver on an iPhone not tried. |
+| 25 | Not performed on a device | The logging API accepts only fixed event names and integers (unit tested); the device's log wasn't inspected. |
+
+Phases 8A and 8B added no device results: rows 8–20 and the device parts of 23–25
+remain not performed. [release/TESTFLIGHT.md](release/TESTFLIGHT.md) §4 makes the
+core ones (V1–V3: reminders, Stop, breaks) a gate before anyone else gets a build.
+Rows 16–18 and 20 (strict focus) don't apply to the 0.4.0 beta, where strict focus
+is compiled out; they stay "not performed" and are needed before it returns. The
+beta's clean-up of a block left by an earlier build is unit-tested only.
 
 Defects found: none in the app. Observation: twice, the Mac couldn't reach the
 iPhone (TCP SYN arrived, the handshake never completed; later nothing at all)

@@ -1,4 +1,4 @@
-# Anki Bully Companion for iPhone (Phase 7). XcodeGen spec: the Xcode project, Info.plists
+# Card Bully, the iPhone companion of the Anki Bully add-on (Phase 7). XcodeGen spec: the Xcode project, Info.plists
 # and entitlements are generated from this file and never committed.
 #
 #   cd mobile/ios && ./generate.sh
@@ -19,7 +19,7 @@ options:
 settings:
   base:
     ANKIBULLY_BUNDLE_PREFIX: ${ANKIBULLY_BUNDLE_PREFIX}
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.4.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
@@ -29,6 +29,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: minimal
     GCC_TREAT_WARNINGS_AS_ERRORS: YES
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    # Strict focus (app blocking) is off in the initial beta (Shared/Core/Features.swift).
+    # To build it in later: SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) ANKIBULLY_STRICT_FOCUS
 targets:
   AnkiBully:
     type: application
@@ -37,12 +39,13 @@ targets:
       - App
       - Shared/Core
       - Shared/ScreenTime
+      - path: Resources/Assets.xcassets
       - path: Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
     info:
       path: Generated/App-Info.plist
       properties:
-        CFBundleDisplayName: Anki Bully
+        CFBundleDisplayName: Card Bully
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -51,10 +54,13 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: ankibully.pairing
             CFBundleURLSchemes: [ankibully]
-        NSLocalNetworkUsageDescription: Anki Bully connects directly to Anki on your computer, over your Wi-Fi, to pair and to send short reminders while you review.
+        NSLocalNetworkUsageDescription: Card Bully connects directly to Anki on your computer, over your Wi-Fi, to pair and to send short reminders while you review.
         NSCameraUsageDescription: The camera reads the pairing QR code that Anki shows on your computer. It runs only while the scanner is open.
         KeychainGroup: $(AppIdentifierPrefix)$(ANKIBULLY_BUNDLE_PREFIX).companion.shared
         AppGroup: group.${ANKIBULLY_BUNDLE_PREFIX}.companion
+        # Export compliance: only Apple's own encryption (Network.framework TLS, CryptoKit,
+        # Security, Keychain); see release/APP-STORE.md §4.
+        ITSAppUsesNonExemptEncryption: false
     entitlements:
       path: Generated/App.entitlements
       properties:
@@ -65,7 +71,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ANKIBULLY_BUNDLE_PREFIX).companion
         PRODUCT_NAME: AnkiBully
-        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: AnkiBullyMonitor
   AnkiBullyMonitor:
@@ -78,7 +84,7 @@ targets:
     info:
       path: Generated/Monitor-Info.plist
       properties:
-        CFBundleDisplayName: Anki Bully Monitor
+        CFBundleDisplayName: Card Bully Monitor
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         KeychainGroup: $(AppIdentifierPrefix)$(ANKIBULLY_BUNDLE_PREFIX).companion.shared
@@ -106,6 +112,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ANKIBULLY_BUNDLE_PREFIX).companion.tests
         GENERATE_INFOPLIST_FILE: YES
+  AnkiBullyUITests:
+    # Accessibility audit of the demo scenes on the Simulator (Tools/audit.sh); never on a device.
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: AnkiBully
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ANKIBULLY_BUNDLE_PREFIX).companion.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: AnkiBully
 schemes:
   AnkiBully:
     build:
@@ -114,4 +132,12 @@ schemes:
         AnkiBullyTests: [test]
     test:
       targets: [AnkiBullyTests]
+      gatherCoverageData: false
+  AnkiBullyAudit:
+    build:
+      targets:
+        AnkiBully: all
+        AnkiBullyUITests: [test]
+    test:
+      targets: [AnkiBullyUITests]
       gatherCoverageData: false
